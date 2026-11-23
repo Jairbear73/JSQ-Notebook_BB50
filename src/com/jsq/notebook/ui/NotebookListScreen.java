@@ -122,11 +122,7 @@ public class NotebookListScreen extends MainScreen implements ListFieldCallback 
         graphics.drawText(nb.getName(), 6, y + 2);
 
         // Line 2: Sections count, pages count, modified date
-        int secCount = nb.getSections().size();
-        int pageCount = nb.getTotalPageCount();
-        String info = secCount + (secCount == 1 ? " section, " : " sections, ") +
-                pageCount + (pageCount == 1 ? " page" : " pages") +
-                " | " + DateUtils.formatDateTime(nb.getModifiedTime());
+        String info = nb.getSummaryInfo();
 
         graphics.setFont(smallFont);
         graphics.drawText(info, 6, y + Font.getDefault().getHeight() + 4);

@@ -16,12 +16,20 @@ public final class StringUtils {
      * Splits a string by a delimiter character, returning a Vector of String elements.
      */
     public static Vector split(String source, char delimiter) {
-        Vector result = new Vector();
         if (source == null) {
-            return result;
+            return new Vector();
         }
 
         int len = source.length();
+        // Pre-count occurrences to size the Vector accurately, avoiding re-allocations
+        int count = 1;
+        for (int i = 0; i < len; i++) {
+            if (source.charAt(i) == delimiter) {
+                count++;
+            }
+        }
+        Vector result = new Vector(count);
+
         int start = 0;
         for (int i = 0; i < len; i++) {
             if (source.charAt(i) == delimiter) {
@@ -39,12 +47,20 @@ public final class StringUtils {
      * Splits a string by lines (\r\n, \n, or \r).
      */
     public static Vector splitLines(String source) {
-        Vector result = new Vector();
         if (source == null) {
-            return result;
+            return new Vector();
         }
 
         int len = source.length();
+        int count = 1;
+        for (int c = 0; c < len; c++) {
+            char ch = source.charAt(c);
+            if (ch == '\n' || ch == '\r') {
+                count++;
+            }
+        }
+        Vector result = new Vector(count);
+
         int start = 0;
         int i = 0;
         while (i < len) {
@@ -69,17 +85,24 @@ public final class StringUtils {
 
     /**
      * Replaces occurrences of target with replacement in source.
-     * Uses StringBuffer to prevent object thrashing.
+     * Uses StringBuffer to prevent object thrashing, with early bailout if target is not present.
      */
     public static String replace(String source, String target, String replacement) {
         if (source == null || target == null || replacement == null || target.length() == 0) {
             return source;
         }
 
-        StringBuffer sb = new StringBuffer();
-        int start = 0;
-        int idx = 0;
+        int firstIdx = source.indexOf(target);
+        if (firstIdx < 0) {
+            return source; // Zero allocation when target is not present
+        }
+
         int targetLen = target.length();
+        StringBuffer sb = new StringBuffer(source.length() + 16);
+        sb.append(source.substring(0, firstIdx));
+        sb.append(replacement);
+        int start = firstIdx + targetLen;
+        int idx;
 
         while ((idx = source.indexOf(target, start)) >= 0) {
             sb.append(source.substring(start, idx));

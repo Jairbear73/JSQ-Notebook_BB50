@@ -653,6 +653,10 @@ public class PageDetailScreen extends MainScreen {
      * Returns 0 if the field type is unknown or untagged.
      */
     private int getSrcLineOfFocusedField(Field f) {
+        if (f instanceof RichTextParser.ThemedCheckboxField) {
+            int sl = ((RichTextParser.ThemedCheckboxField) f).srcLine;
+            return sl >= 0 ? sl : 0;
+        }
         if (f instanceof RichTextParser.ThemedLabelField) {
             int sl = ((RichTextParser.ThemedLabelField) f).srcLine;
             return sl >= 0 ? sl : 0;

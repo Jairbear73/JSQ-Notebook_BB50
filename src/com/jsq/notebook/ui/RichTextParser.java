@@ -40,6 +40,20 @@ public class RichTextParser {
     private static Font boldItalicFont;
     private static Font monoFont;
 
+    // Pre-cached derived fonts to eliminate runtime allocation during rendering
+    private static Font h1Italic;
+    private static Font h1BoldItalic;
+    private static Font h2Italic;
+    private static Font h2BoldItalic;
+    private static Font h3Italic;
+    private static Font h3BoldItalic;
+    private static Font h4Italic;
+    private static Font h4BoldItalic;
+    private static Font h5Italic;
+    private static Font h5BoldItalic;
+    private static Font h6Bold;
+    private static int SCREEN_WIDTH;
+
     static {
         baseFont = Font.getDefault();
         int baseH = baseFont.getHeight();
@@ -53,11 +67,26 @@ public class RichTextParser {
         italicFont = baseFont.derive(Font.ITALIC);
         boldItalicFont = baseFont.derive(Font.BOLD | Font.ITALIC);
         monoFont = baseFont.derive(Font.PLAIN, Math.max(9, baseH - 2), net.rim.device.api.ui.Ui.UNITS_px);
+
+        h1Italic = h1Font.derive(Font.ITALIC);
+        h1BoldItalic = h1Font.derive(Font.BOLD | Font.ITALIC);
+        h2Italic = h2Font.derive(Font.ITALIC);
+        h2BoldItalic = h2Font.derive(Font.BOLD | Font.ITALIC);
+        h3Italic = h3Font.derive(Font.ITALIC);
+        h3BoldItalic = h3Font.derive(Font.BOLD | Font.ITALIC);
+        h4Italic = h4Font.derive(Font.ITALIC);
+        h4BoldItalic = h4Font.derive(Font.BOLD | Font.ITALIC);
+        h5Italic = h5Font.derive(Font.ITALIC);
+        h5BoldItalic = h5Font.derive(Font.BOLD | Font.ITALIC);
+        h6Bold = h6Font.derive(Font.BOLD);
+
+        SCREEN_WIDTH = Graphics.getScreenWidth();
     }
 
     /**
      * Splits a string of text into wrapped lines that each fit within maxWidth using the given Font.
      * Breaks cleanly on word boundaries (spaces), or splits long words by character if needed.
+     * Optimized O(N) word measurement avoids candidate string allocations and repeated full-line re-measurements.
      */
     public static Vector wrapText(String text, Font font, int maxWidth) {
         Vector lines = new Vector();
@@ -76,18 +105,23 @@ public class RichTextParser {
 
         Vector rawWords = StringUtils.split(text, ' ');
         StringBuffer currentLine = new StringBuffer();
+        int currentLineWidth = 0;
+        int spaceWidth = font.getAdvance(" ");
+        int numWords = rawWords.size();
 
-        for (int i = 0; i < rawWords.size(); i++) {
+        for (int i = 0; i < numWords; i++) {
             String word = (String) rawWords.elementAt(i);
-            if (word.length() == 0) {
+            int wordLen = word.length();
+            if (wordLen == 0) {
                 continue;
             }
+            int wordWidth = font.getAdvance(word);
 
             if (currentLine.length() == 0) {
-                if (font.getAdvance(word) <= maxWidth) {
+                if (wordWidth <= maxWidth) {
                     currentLine.append(word);
+                    currentLineWidth = wordWidth;
                 } else {
-                    int wordLen = word.length();
                     int start = 0;
                     for (int c = 1; c <= wordLen; c++) {
                         String sub = word.substring(start, c);
@@ -97,20 +131,22 @@ public class RichTextParser {
                         }
                     }
                     if (start < wordLen) {
-                        currentLine.append(word.substring(start));
+                        String rem = word.substring(start);
+                        currentLine.append(rem);
+                        currentLineWidth = font.getAdvance(rem);
                     }
                 }
             } else {
-                String candidate = currentLine.toString() + " " + word;
-                if (font.getAdvance(candidate) <= maxWidth) {
+                if (currentLineWidth + spaceWidth + wordWidth <= maxWidth) {
                     currentLine.append(' ').append(word);
+                    currentLineWidth += spaceWidth + wordWidth;
                 } else {
                     lines.addElement(currentLine.toString());
                     currentLine = new StringBuffer();
-                    if (font.getAdvance(word) <= maxWidth) {
+                    if (wordWidth <= maxWidth) {
                         currentLine.append(word);
+                        currentLineWidth = wordWidth;
                     } else {
-                        int wordLen = word.length();
                         int start = 0;
                         for (int c = 1; c <= wordLen; c++) {
                             String sub = word.substring(start, c);
@@ -120,7 +156,11 @@ public class RichTextParser {
                             }
                         }
                         if (start < wordLen) {
-                            currentLine.append(word.substring(start));
+                            String rem = word.substring(start);
+                            currentLine.append(rem);
+                            currentLineWidth = font.getAdvance(rem);
+                        } else {
+                            currentLineWidth = 0;
                         }
                     }
                 }
@@ -458,6 +498,8 @@ public class RichTextParser {
     }
 
     public static class ThemedCheckboxField extends CheckboxField {
+        public int srcLine = -1;
+
         public ThemedCheckboxField(String label, boolean checked) {
             super(label, checked);
         }
@@ -477,224 +519,6 @@ public class RichTextParser {
                 g.drawLine(0, getHeight() / 2, getWidth(), getHeight() / 2);
             } else {
                 super.paint(g);
-            }
-        }
-    }
-
-    /**
-     * Custom interactive checklist item that renders inline formatting in its label.
-     */
-    public static class TaskItemField extends Field {
-        private Vector labelSegments;
-        private boolean checked;
-        private boolean cancelled;
-        private int indentPx;
-        private Page page;
-        private int lineIndex;
-        private Runnable onNotesChangedCallback;
-        private int cachedHeight;
-        private Vector lineLayouts; // Vector of Vectors of Word
-        private Vector words;
-        /** Source line index in the notes string this field was rendered from (-1 if unknown). */
-        public int srcLine = -1;
-
-        public TaskItemField(Vector labelSegments, boolean checked, boolean cancelled, int indentPx,
-                Page page, int lineIndex, Runnable onNotesChangedCallback) {
-            super(Field.FOCUSABLE);
-            this.labelSegments = labelSegments != null ? labelSegments : new Vector();
-            this.checked = checked;
-            this.cancelled = cancelled;
-            this.indentPx = indentPx;
-            this.page = page;
-            this.lineIndex = lineIndex;
-            this.onNotesChangedCallback = onNotesChangedCallback;
-        }
-
-        public int getPreferredWidth() { return Graphics.getScreenWidth(); }
-        public int getPreferredHeight() { return cachedHeight; }
-
-        protected void layout(int width, int height) {
-            int boxSize = baseFont.getHeight();
-            int textX = indentPx + boxSize + 6;
-            int textWidth = width - textX - 4;
-            if (textWidth < 40) textWidth = 40;
-            buildWords(labelSegments);
-            // re-wrap using textWidth
-            lineLayouts = new Vector();
-            Vector currentLineWords = new Vector();
-            int currentLineWidth = 0;
-            for (int w = 0; w < words.size(); w++) {
-                Word word = (Word) words.elementAt(w);
-                if (currentLineWidth + word.totalWidth > textWidth && currentLineWidth > 0) {
-                    lineLayouts.addElement(currentLineWords);
-                    currentLineWords = new Vector();
-                    currentLineWidth = 0;
-                }
-                currentLineWords.addElement(word);
-                currentLineWidth += word.totalWidth;
-            }
-            if (currentLineWords.size() > 0) {
-                lineLayouts.addElement(currentLineWords);
-            }
-            int numLines = lineLayouts.size();
-            if (numLines == 0) numLines = 1;
-            cachedHeight = numLines * (baseFont.getHeight() + 4) + 4;
-            setExtent(width, cachedHeight);
-        }
-
-        private void buildWords(Vector segments) {
-            words = new Vector();
-            Word currentWord = new Word();
-            for (int s = 0; s < segments.size(); s++) {
-                SpanSegment seg = (SpanSegment) segments.elementAt(s);
-                String text = seg.text;
-                Font f = getFontForSegment(seg);
-                int len = text.length();
-                int idx = 0;
-                while (idx < len) {
-                    int nextSpace = text.indexOf(' ', idx);
-                    String chunk;
-                    if (nextSpace >= 0) {
-                        chunk = text.substring(idx, nextSpace + 1);
-                        idx = nextSpace + 1;
-                    } else {
-                        chunk = text.substring(idx);
-                        idx = len;
-                    }
-                    currentWord.addFragment(chunk, f, seg.isUnderline, seg.isStrike, seg.isHighlight, seg.isCode, seg.isLink);
-                    if (chunk.endsWith(" ")) {
-                        words.addElement(currentWord);
-                        currentWord = new Word();
-                    }
-                }
-            }
-            if (currentWord.fragments.size() > 0) {
-                words.addElement(currentWord);
-            }
-        }
-
-        protected void onFocus(int direction) {
-            super.onFocus(direction);
-            invalidate();
-        }
-
-        protected void onUnfocus() {
-            super.onUnfocus();
-            invalidate();
-        }
-
-        protected boolean navigationClick(int status, int time) {
-            toggleState();
-            return true;
-        }
-
-        protected boolean keyChar(char key, int status, int time) {
-            if (key == ' ' || key == '\n') {
-                toggleState();
-                return true;
-            }
-            return super.keyChar(key, status, time);
-        }
-
-        private void toggleState() {
-            if (!cancelled) {
-                checked = !checked;
-                invalidate();
-                if (page != null) {
-                    updateTaskInPageNotes(page, lineIndex, checked);
-                    if (onNotesChangedCallback != null) {
-                        onNotesChangedCallback.run();
-                    }
-                }
-            }
-        }
-
-        public void getFocusRect(XYRect rect) {
-            rect.set(0, 0, getWidth(), Math.max(cachedHeight, baseFont.getHeight() + 4));
-        }
-
-        protected void drawFocus(Graphics g, boolean on) {
-            if (on) {
-                boolean dark = AppSettings.getInstance().isDarkMode();
-                g.setColor(dark ? 0x9999AA : 0x888888);
-                g.fillRect(1, 1, 2, Math.max(cachedHeight - 2, baseFont.getHeight()));
-            }
-        }
-
-        protected void paint(Graphics g) {
-            boolean dark = AppSettings.getInstance().isDarkMode();
-            int fontH = baseFont.getHeight();
-            int boxSize = fontH - 1;
-            int boxX = indentPx + 2;
-            int boxY = 2;
-
-            // Draw checkbox
-            int borderColor = dark ? 0x94A3B8 : 0x64748B;
-            int fillColor = dark ? 0x0F172A : 0xFFFFFF;
-            g.setColor(borderColor);
-            g.drawRect(boxX, boxY, boxSize, boxSize);
-            g.setColor(fillColor);
-            g.fillRect(boxX + 1, boxY + 1, boxSize - 1, boxSize - 1);
-
-            if (cancelled) {
-                // Draw dash for cancelled
-                g.setColor(dark ? 0x94A3B8 : 0x64748B);
-                int midY = boxY + boxSize / 2;
-                g.drawLine(boxX + 3, midY, boxX + boxSize - 3, midY);
-            } else if (checked) {
-                // Draw checkmark
-                int ckColor = dark ? 0x60A5FA : 0x1D4ED8;
-                g.setColor(ckColor);
-                g.drawLine(boxX + 2, boxY + (boxSize / 2), boxX + (boxSize / 2) - 1, boxY + boxSize - 3);
-                g.drawLine(boxX + (boxSize / 2) - 1, boxY + boxSize - 3, boxX + boxSize - 2, boxY + 2);
-                g.drawLine(boxX + 2, boxY + (boxSize / 2) - 1, boxX + (boxSize / 2) - 1, boxY + boxSize - 4);
-                g.drawLine(boxX + (boxSize / 2) - 1, boxY + boxSize - 4, boxX + boxSize - 2, boxY + 1);
-            }
-
-            // Draw label text
-            int textX = boxX + boxSize + 4;
-            int defaultTextColor = dark ? 0xF1F5F9 : 0x000000;
-            int codeTextColor = dark ? 0xFB7185 : 0x990000;
-            int highlightTextColor = dark ? 0xFEF08A : 0x000000;
-            int linkTextColor = dark ? 0x60A5FA : 0x1D4ED8;
-            int strikeColor = dark ? 0x94A3B8 : 0x777777;
-
-            int y = 2;
-            if (lineLayouts != null) {
-                for (int l = 0; l < lineLayouts.size(); l++) {
-                    Vector lineWords = (Vector) lineLayouts.elementAt(l);
-                    int x = textX;
-                    for (int w = 0; w < lineWords.size(); w++) {
-                        Word word = (Word) lineWords.elementAt(w);
-                        for (int f = 0; f < word.fragments.size(); f++) {
-                            Fragment frag = (Fragment) word.fragments.elementAt(f);
-                            int fh = frag.font.getHeight();
-                            if (frag.isHighlight) {
-                                g.setColor(dark ? 0x785B00 : 0xFFF3A8);
-                                g.fillRect(x, y - 1, frag.width, fh + 2);
-                            } else if (frag.isCode) {
-                                g.setColor(dark ? 0x27272A : 0xECEFF1);
-                                g.fillRect(x, y - 1, frag.width, fh + 2);
-                            }
-                            if (frag.isLink) g.setColor(linkTextColor);
-                            else if (frag.isHighlight) g.setColor(highlightTextColor);
-                            else if (frag.isCode) g.setColor(codeTextColor);
-                            else g.setColor(defaultTextColor);
-                            g.setFont(frag.font);
-                            g.drawText(frag.text, x, y);
-                            if (frag.isUnderline || frag.isLink) {
-                                g.setColor(frag.isLink ? linkTextColor : defaultTextColor);
-                                g.drawLine(x, y + fh - 1, x + frag.width, y + fh - 1);
-                            }
-                            if (frag.isStrike) {
-                                g.setColor(strikeColor);
-                                g.drawLine(x, y + fh / 2, x + frag.width, y + fh / 2);
-                            }
-                            x += frag.width;
-                        }
-                    }
-                    y += fontH + 4;
-                }
             }
         }
     }
@@ -869,23 +693,96 @@ public class RichTextParser {
         public static boolean isCellCheckbox(String text) {
             if (text == null) return false;
             String s = text.trim();
-            return s.startsWith("[ ]") || StringUtils.startsWithIgnoreCase(s, "[x]");
+            return s.startsWith("[ ]") || StringUtils.startsWithIgnoreCase(s, "[x]")
+                    || s.startsWith("[-]") || s.startsWith("[~]");
         }
 
         public static boolean isCellCheckboxChecked(String text) {
             if (text == null) return false;
             String s = text.trim();
-            return StringUtils.startsWithIgnoreCase(s, "[x]");
+            return StringUtils.startsWithIgnoreCase(s, "[x]") || isCellCheckboxCancelled(text);
+        }
+
+        public static boolean isCellCheckboxCancelled(String text) {
+            if (text == null) return false;
+            String s = text.trim();
+            return s.startsWith("[-]") || s.startsWith("[~]");
         }
 
         public static String getCellCheckboxLabel(String text) {
             if (text == null) return "";
             String s = text.trim();
-            if (s.startsWith("[ ]") || StringUtils.startsWithIgnoreCase(s, "[x]")) {
+            if (s.startsWith("[ ]") || StringUtils.startsWithIgnoreCase(s, "[x]")
+                    || s.startsWith("[-]") || s.startsWith("[~]")) {
                 int close = s.indexOf(']');
                 return close >= 0 ? s.substring(close + 1).trim() : "";
             }
             return s;
+        }
+
+        /**
+         * Renders an authentic BlackBerry OS 5.0 system-style checkbox.
+         */
+        public static void drawSystemCheckbox(Graphics g, int boxX, int boxY, int boxSize,
+                boolean checked, boolean cancelled, boolean focused, boolean dark) {
+            if (boxSize < 13) {
+                boxSize = 13;
+            }
+
+            int outerBorder = dark ? 0x64748B : 0x71717A;
+            int innerShadow = dark ? 0x334155 : 0xD1D5DB;
+            int bgFill = dark ? 0x0F172A : 0xFFFFFF;
+
+            // Fill background with rounded corners
+            g.setColor(bgFill);
+            g.fillRoundRect(boxX, boxY, boxSize, boxSize, 4, 4);
+
+            // Outer rounded border
+            g.setColor(outerBorder);
+            g.drawRoundRect(boxX, boxY, boxSize, boxSize, 4, 4);
+
+            // Inner subtle 3D bevel (top and left inset shadow)
+            g.setColor(innerShadow);
+            g.drawLine(boxX + 1, boxY + 1, boxX + boxSize - 2, boxY + 1);
+            g.drawLine(boxX + 1, boxY + 1, boxX + 1, boxY + boxSize - 2);
+
+            // If cell is focused, draw clean focus outline
+            if (focused) {
+                int focusColor = dark ? 0x93C5FD : 0x2563EB;
+                g.setColor(focusColor);
+                g.drawRoundRect(boxX - 1, boxY - 1, boxSize + 2, boxSize + 2, 6, 6);
+            }
+
+            if (cancelled) {
+                int dashColor = dark ? 0x94A3B8 : 0x475569;
+                g.setColor(dashColor);
+                int midY = boxY + boxSize / 2;
+                g.drawLine(boxX + 3, midY - 1, boxX + boxSize - 4, midY - 1);
+                g.drawLine(boxX + 3, midY, boxX + boxSize - 4, midY);
+                g.drawLine(boxX + 3, midY + 1, boxX + boxSize - 4, midY + 1);
+            } else if (checked) {
+                // BlackBerry OS 5.0 native dark/black checkmark (white in dark mode)
+                int ckColor = dark ? 0xF8FAFC : 0x111827;
+                g.setColor(ckColor);
+
+                int startX = boxX + 3;
+                int startY = boxY + (boxSize * 48 / 100);
+                int midX = boxX + (boxSize * 38 / 100);
+                int midY = boxY + boxSize - 4;
+                int endX = boxX + boxSize - 3;
+                int endY = boxY + 3;
+
+                // Thick, solid checkmark with crisp stems
+                g.drawLine(startX, startY, midX, midY);
+                g.drawLine(startX, startY + 1, midX, midY + 1);
+                g.drawLine(startX, startY - 1, midX, midY - 1);
+
+                g.drawLine(midX, midY, endX, endY);
+                g.drawLine(midX, midY + 1, endX, endY + 1);
+                g.drawLine(midX + 1, midY, endX + 1, endY);
+                g.drawLine(midX, midY - 1, endX, endY - 1);
+                g.drawLine(midX - 1, midY, endX - 1, endY);
+            }
         }
 
         public boolean isRowHeader(int r) {
@@ -988,7 +885,7 @@ public class RichTextParser {
                 }
                 page.setNotes(newNotes.toString());
                 page.setModifiedTime(System.currentTimeMillis());
-                NotebookStoreManager.getInstance().commit();
+                NotebookStoreManager.getInstance().commitAsync();
             }
         }
 
@@ -1061,7 +958,6 @@ public class RichTextParser {
         protected void drawFocus(Graphics g, boolean on) {
             if (on && rowY != null && focusedRow >= 0 && focusedRow < rowY.length) {
                 boolean dark = AppSettings.getInstance().isDarkMode();
-                g.setColor(dark ? 0x9999AA : 0x888888);
                 int y = rowY[focusedRow] + 4;
                 int x = 7;
                 if (colWidths != null && focusedCol >= 0 && focusedCol < colWidths.length) {
@@ -1071,7 +967,12 @@ public class RichTextParser {
                     }
                     x = cellX + 2;
                 }
-                g.fillRect(x, y, 2, baseFont.getHeight());
+                Vector rowCells = (Vector) rows.elementAt(focusedRow);
+                String cell = (focusedCol >= 0 && focusedCol < rowCells.size()) ? (String) rowCells.elementAt(focusedCol) : "";
+                if (!isCellCheckbox(cell)) {
+                    g.setColor(dark ? 0x9999AA : 0x888888);
+                    g.fillRect(x, y, 2, baseFont.getHeight());
+                }
             }
         }
 
@@ -1145,7 +1046,7 @@ public class RichTextParser {
                     boolean hasCb = isCellCheckbox(cellText);
                     int availW = colWidths[c] - 8;
                     if (hasCb) {
-                        availW -= (fontH + 2);
+                        availW -= (Math.max(14, fontH - 2) + 6);
                     }
                     if (availW < 10) availW = 10;
 
@@ -1180,10 +1081,19 @@ public class RichTextParser {
             int rowBgOdd = dark ? 0x0F172A : 0xF8FAFC;
             int dataTextColor = dark ? 0xF1F5F9 : 0x222222;
 
+            XYRect clip = g.getClippingRect();
+            int clipY = clip != null ? clip.y : 0;
+            int clipBottom = clip != null ? (clip.y + clip.height) : 32000;
             int numRows = rows.size();
             for (int r = 0; r < numRows; r++) {
                 int y = rowY[r];
                 int h = rowHeights[r];
+                if (y + h < clipY) {
+                    continue;
+                }
+                if (y > clipBottom) {
+                    break;
+                }
                 boolean isHdr = isRowHeader(r);
 
                 int bg = isHdr ? headerBg : (r % 2 == 0 ? rowBgEven : rowBgOdd);
@@ -1207,23 +1117,14 @@ public class RichTextParser {
 
                     int textX = cellX + 4;
                     if (hasCb) {
-                        int boxSize = fontH - 2;
+                        int boxSize = Math.max(14, fontH - 2);
                         int boxY = y + 4 + (fontH - boxSize) / 2;
                         int boxX = cellX + 4;
+                        boolean isCancelled = isCellCheckboxCancelled(rawCell);
+                        boolean isCellFocused = isFocus() && (r == focusedRow) && (c == focusedCol);
 
-                        g.setColor(dark ? 0x94A3B8 : 0x64748B);
-                        g.drawRect(boxX, boxY, boxSize, boxSize);
-                        g.setColor(dark ? 0x0F172A : 0xFFFFFF);
-                        g.fillRect(boxX + 1, boxY + 1, boxSize - 1, boxSize - 1);
-
-                        if (isChecked) {
-                            g.setColor(dark ? 0x60A5FA : 0x1D4ED8);
-                            g.drawLine(boxX + 2, boxY + (boxSize / 2), boxX + (boxSize / 2) - 1, boxY + boxSize - 3);
-                            g.drawLine(boxX + (boxSize / 2) - 1, boxY + boxSize - 3, boxX + boxSize - 2, boxY + 2);
-                            g.drawLine(boxX + 2, boxY + (boxSize / 2) - 1, boxX + (boxSize / 2) - 1, boxY + boxSize - 4);
-                            g.drawLine(boxX + (boxSize / 2) - 1, boxY + boxSize - 4, boxX + boxSize - 2, boxY + 1);
-                        }
-                        textX += boxSize + 4;
+                        drawSystemCheckbox(g, boxX, boxY, boxSize, isChecked, isCancelled, isCellFocused, dark);
+                        textX += boxSize + 6;
                     }
 
                     if (cellLines != null) {
@@ -1569,11 +1470,22 @@ public class RichTextParser {
             g.setFont(italicFont);
             g.setColor(textColor);
             int fontH = italicFont.getHeight();
+            int lineH = fontH + 4;
+            XYRect clip = g.getClippingRect();
+            int clipY = clip != null ? clip.y : 0;
+            int clipBottom = clip != null ? (clip.y + clip.height) : 32000;
             if (wrappedLines != null) {
                 for (int i = 0; i < wrappedLines.size(); i++) {
+                    if (y + lineH < clipY) {
+                        y += lineH;
+                        continue;
+                    }
+                    if (y > clipBottom) {
+                        break;
+                    }
                     String l = (String) wrappedLines.elementAt(i);
                     g.drawText(l, 16, y);
-                    y += fontH + 4;
+                    y += lineH;
                 }
             }
         }
@@ -1703,11 +1615,22 @@ public class RichTextParser {
             g.setColor(textColor);
             int y = 6;
             int fontH = monoFont.getHeight();
+            int lineH = fontH + 3;
+            XYRect clip = g.getClippingRect();
+            int clipY = clip != null ? clip.y : 0;
+            int clipBottom = clip != null ? (clip.y + clip.height) : 32000;
             if (wrappedLines != null) {
                 for (int i = 0; i < wrappedLines.size(); i++) {
+                    if (y + lineH < clipY) {
+                        y += lineH;
+                        continue;
+                    }
+                    if (y > clipBottom) {
+                        break;
+                    }
                     String l = (String) wrappedLines.elementAt(i);
                     g.drawText(l, 12, y);
-                    y += fontH + 3;
+                    y += lineH;
                 }
             }
         }
@@ -1739,24 +1662,32 @@ public class RichTextParser {
         final boolean isChecked = StringUtils.startsWithIgnoreCase(s, "[x]") || isCancelled;
         int closeBracket = s.indexOf(']');
         String taskLabel = closeBracket >= 0 ? s.substring(closeBracket + 1).trim() : s;
-
-        int level = (leadingSpaces / 2) + 1;
-        int indentPx = (level - 1) * 12;
-
-        Vector labelSegments = parseInlineSpans(taskLabel);
-        if (isCancelled) {
-            Vector strikeSeg = new Vector();
-            for (int k = 0; k < labelSegments.size(); k++) {
-                SpanSegment orig = (SpanSegment) labelSegments.elementAt(k);
-                strikeSeg.addElement(new SpanSegment(orig.text, orig.isBold, orig.isItalic,
-                        orig.isUnderline, true, orig.isHighlight, orig.isCode, orig.isLink, orig.isKbd, orig.linkUrl));
-            }
-            labelSegments = strikeSeg;
+        if (isCancelled && taskLabel.length() > 0) {
+            taskLabel = "[CANCELLED] " + taskLabel;
         }
 
-        final TaskItemField tif = new TaskItemField(labelSegments, isChecked, isCancelled, indentPx,
-                page, lineIndex, onNotesChangedCallback);
-        targetManager.add(tif);
+        taskLabel = cleanMarkup(taskLabel);
+
+        int level = (leadingSpaces / 2) + 1;
+        int indentPx = (level - 1) * 16;
+
+        final ThemedCheckboxField cb = new ThemedCheckboxField(taskLabel, isChecked);
+        cb.srcLine = lineIndex;
+        if (indentPx > 0) {
+            cb.setMargin(0, 0, 0, indentPx);
+        }
+        if (page != null) {
+            cb.setChangeListener(new FieldChangeListener() {
+                public void fieldChanged(Field field, int context) {
+                    boolean newChecked = cb.getChecked();
+                    updateTaskInPageNotes(page, lineIndex, newChecked);
+                    if (onNotesChangedCallback != null) {
+                        onNotesChangedCallback.run();
+                    }
+                }
+            });
+        }
+        targetManager.add(cb);
     }
 
     private static void updateTaskInPageNotes(Page page, int lineIdx, boolean checked) {
@@ -1787,7 +1718,7 @@ public class RichTextParser {
                 }
             }
             lines.setElementAt(updated, lineIdx);
-            StringBuffer sb = new StringBuffer();
+            StringBuffer sb = new StringBuffer(page.getNotes().length() + 8);
             for (int j = 0; j < lines.size(); j++) {
                 sb.append((String) lines.elementAt(j));
                 if (j < lines.size() - 1) {
@@ -1796,7 +1727,7 @@ public class RichTextParser {
             }
             page.setNotes(sb.toString());
             page.setModifiedTime(System.currentTimeMillis());
-            NotebookStoreManager.getInstance().commit();
+            NotebookStoreManager.getInstance().commitAsync();
         }
     }
 
@@ -2159,27 +2090,42 @@ public class RichTextParser {
 
     /**
      * Like getFontForSegment but derives bold/italic/etc relative to a base font override.
-     * When baseOverride is null, falls back to getFontForSegment.
+     * When baseOverride is null or baseFont, falls back to pre-cached fonts to eliminate runtime allocation.
      */
     private static Font getFontForSegmentWithBase(SpanSegment seg, Font baseOverride) {
-        if (baseOverride == null) {
+        if (baseOverride == null || baseOverride == baseFont) {
             return getFontForSegment(seg);
         }
         if (seg.isKbd || seg.isCode) {
             return monoFont;
         }
-        int style = Font.PLAIN;
-        if (seg.isBold && seg.isItalic) {
-            style = Font.BOLD | Font.ITALIC;
-        } else if (seg.isBold) {
-            style = Font.BOLD;
-        } else if (seg.isItalic) {
-            style = Font.ITALIC;
+        boolean b = seg.isBold;
+        boolean it = seg.isItalic;
+        if (baseOverride == h1Font) {
+            if (b && it) return h1BoldItalic;
+            if (it) return h1Italic;
+            return h1Font;
+        } else if (baseOverride == h2Font) {
+            if (b && it) return h2BoldItalic;
+            if (it) return h2Italic;
+            return h2Font;
+        } else if (baseOverride == h3Font) {
+            if (b && it) return h3BoldItalic;
+            if (it) return h3Italic;
+            return h3Font;
+        } else if (baseOverride == h4Font) {
+            if (b && it) return h4BoldItalic;
+            if (it) return h4Italic;
+            return h4Font;
+        } else if (baseOverride == h5Font) {
+            if (b && it) return h5BoldItalic;
+            if (it) return h5Italic;
+            return h5Font;
+        } else if (baseOverride == h6Font) {
+            if (b) return h6Bold;
+            return h6Font;
         }
-        if (style == Font.PLAIN) {
-            return baseOverride;
-        }
-        return baseOverride.derive(style, baseOverride.getHeight(), net.rim.device.api.ui.Ui.UNITS_px);
+        return baseOverride;
     }
 
     public static class RichParagraphField extends Field {
@@ -2358,10 +2304,20 @@ public class RichTextParser {
             int highlightTextColor = dark ? 0xFEF08A : 0x000000;
             int linkTextColor = dark ? 0x60A5FA : 0x1D4ED8;
             int lineH = (baseFontOverride != null ? baseFontOverride.getHeight() : baseFont.getHeight()) + 4;
+            XYRect clip = g.getClippingRect();
+            int clipY = clip != null ? clip.y : 0;
+            int clipBottom = clip != null ? (clip.y + clip.height) : 32000;
 
             int y = 2;
             int numLines = lineLayouts.size();
             for (int l = 0; l < numLines; l++) {
+                if (y + lineH < clipY) {
+                    y += lineH;
+                    continue;
+                }
+                if (y > clipBottom) {
+                    break;
+                }
                 Vector lineWords = (Vector) lineLayouts.elementAt(l);
                 int x = 0;
                 int numWords = lineWords.size();
@@ -2419,7 +2375,7 @@ public class RichTextParser {
 
         public void addFragment(String text, Font font, boolean isUnderline, boolean isStrike,
                 boolean isHighlight, boolean isCode, boolean isLink) {
-            int maxW = Graphics.getScreenWidth() - 20;
+            int maxW = SCREEN_WIDTH - 20;
             if (maxW <= 0) maxW = 200;
             int w = font.getAdvance(text);
             if (w <= maxW || text.length() <= 3) {
@@ -2471,13 +2427,20 @@ public class RichTextParser {
     }
 
     /**
-    /**
      * Parses a line for inline spans: bold (*** or **), italic (*), underline (__),
      * strikethrough (~~), highlight (==), inline code (`), kbd (<kbd>), and links ([text](url)).
-     * Fixes: code spans are literal (no nested markup), *** correctly toggles both on/off,
-     * isolated asterisks in math (2 * 3) are treated as literal, link text parsed for inner formatting.
+     * Fast-paths lines without markup for zero-overhead parsing on plain text.
      */
     public static Vector parseInlineSpans(String line) {
+        if (line == null || line.length() == 0) {
+            return new Vector(0);
+        }
+        if (!hasInlineMarkup(line)) {
+            Vector segs = new Vector(1);
+            segs.addElement(new SpanSegment(line, false, false, false, false, false, false, false));
+            return segs;
+        }
+
         Vector segments = new Vector();
         int len = line.length();
         int i = 0;
@@ -2624,23 +2587,44 @@ public class RichTextParser {
     }
 
     /**
-     * Strips formatting markers for plain headings where entire text is styled.
+     * Strips formatting markers for plain text labels (such as native CheckboxField).
      */
     public static String cleanMarkup(String text) {
-        if (text == null) {
+        if (text == null || text.length() == 0) {
             return "";
         }
-        String res = StringUtils.replace(text, "***", "");
-        res = StringUtils.replace(res, "**", "");
-        res = StringUtils.replace(res, "*", "");
-        res = StringUtils.replace(res, "__", "");
-        res = StringUtils.replace(res, "~~", "");
-        res = StringUtils.replace(res, "==", "");
-        res = StringUtils.replace(res, "`", "");
-        res = StringUtils.replace(res, "<kbd>", "");
-        res = StringUtils.replace(res, "</kbd>", "");
-        res = StringUtils.replace(res, "<KBD>", "");
-        res = StringUtils.replace(res, "</KBD>", "");
-        return res;
+        if (!hasInlineMarkup(text)) {
+            return text;
+        }
+        StringBuffer sb = new StringBuffer(text.length());
+        int len = text.length();
+        int i = 0;
+        while (i < len) {
+            char c = text.charAt(i);
+            if (c == '*' || c == '_' || c == '~' || c == '=' || c == '`') {
+                i++;
+            } else if (c == '<' && i + 4 < len
+                    && (text.charAt(i + 1) == 'k' || text.charAt(i + 1) == 'K')
+                    && (text.charAt(i + 2) == 'b' || text.charAt(i + 2) == 'B')
+                    && (text.charAt(i + 3) == 'd' || text.charAt(i + 3) == 'D')
+                    && text.charAt(i + 4) == '>') {
+                i += 5;
+            } else if (c == '<' && i + 5 < len && text.charAt(i + 1) == '/'
+                    && (text.charAt(i + 2) == 'k' || text.charAt(i + 2) == 'K')
+                    && (text.charAt(i + 3) == 'b' || text.charAt(i + 3) == 'B')
+                    && (text.charAt(i + 4) == 'd' || text.charAt(i + 4) == 'D')
+                    && text.charAt(i + 5) == '>') {
+                i += 6;
+            } else if (c == '[' && text.indexOf("](", i) > i && text.indexOf(')', text.indexOf("](", i)) > 0) {
+                int mid = text.indexOf("](", i);
+                int close = text.indexOf(')', mid);
+                sb.append(text.substring(i + 1, mid));
+                i = close + 1;
+            } else {
+                sb.append(c);
+                i++;
+            }
+        }
+        return sb.toString();
     }
 }

@@ -61,6 +61,34 @@ public class NotebookStoreManager {
         }
     }
 
+    private boolean commitPending = false;
+    private final Object commitLock = new Object();
+
+    /**
+     * Debounces and performs non-blocking asynchronous NVRAM commit on a background thread.
+     * Prevents UI freeze during rapid user interactions (e.g. checkbox toggles).
+     */
+    public void commitAsync() {
+        synchronized (commitLock) {
+            if (commitPending) {
+                return;
+            }
+            commitPending = true;
+            new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        Thread.sleep(150);
+                    } catch (Exception e) {
+                    }
+                    synchronized (commitLock) {
+                        commitPending = false;
+                    }
+                    commit();
+                }
+            }).start();
+        }
+    }
+
     /**
      * Persists all current database state into device NVRAM.
      */

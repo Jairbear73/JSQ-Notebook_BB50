@@ -117,9 +117,7 @@ public class SectionListScreen extends MainScreen implements ListFieldCallback {
         graphics.drawText(sec.getName(), 6, y + 2);
 
         // Line 2: Page count and modified timestamp
-        int pageCount = sec.getPages().size();
-        String info = pageCount + (pageCount == 1 ? " page" : " pages") +
-                " | Updated: " + DateUtils.formatDateTime(sec.getModifiedTime());
+        String info = sec.getSummaryInfo();
 
         graphics.setFont(smallFont);
         graphics.drawText(info, 6, y + Font.getDefault().getHeight() + 4);

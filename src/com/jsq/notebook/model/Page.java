@@ -20,6 +20,17 @@ public class Page implements Persistable {
     private long modifiedTime;
     private Vector customFields;
 
+    private transient String cachedDateStr;
+    private transient long cachedDateTimestamp;
+
+    public String getFormattedDate() {
+        if (cachedDateStr == null || cachedDateTimestamp != modifiedTime) {
+            cachedDateStr = com.jsq.notebook.util.DateUtils.formatDate(modifiedTime);
+            cachedDateTimestamp = modifiedTime;
+        }
+        return cachedDateStr;
+    }
+
     public Page() {
         this.id = 0;
         this.sectionId = 0;

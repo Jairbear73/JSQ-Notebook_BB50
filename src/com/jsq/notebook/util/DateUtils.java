@@ -5,30 +5,37 @@ import java.util.Date;
 
 /**
  * Lightweight date formatting utility for CLDC 1.1.
- * Avoids dependencies on locale formatting packages and allocations.
+ * Avoids dependencies on locale formatting packages and eliminates allocations by reusing calendar/date instances.
  */
 public final class DateUtils {
 
+    private static final Calendar SHARED_CAL = Calendar.getInstance();
+    private static final Date SHARED_DATE = new Date();
+
     private DateUtils() {
+    }
+
+    private static synchronized void setSharedTime(long timestamp) {
+        SHARED_DATE.setTime(timestamp);
+        SHARED_CAL.setTime(SHARED_DATE);
     }
 
     /**
      * Formats timestamp into "YYYY-MM-DD HH:MM".
      */
-    public static String formatDateTime(long timestamp) {
-        Calendar cal = Calendar.getInstance();
-        cal.setTime(new Date(timestamp));
+    public static synchronized String formatDateTime(long timestamp) {
+        setSharedTime(timestamp);
 
         StringBuffer sb = new StringBuffer(16);
-        append4Digits(sb, cal.get(Calendar.YEAR));
+        append4Digits(sb, SHARED_CAL.get(Calendar.YEAR));
         sb.append('-');
-        append2Digits(sb, cal.get(Calendar.MONTH) + 1);
+        append2Digits(sb, SHARED_CAL.get(Calendar.MONTH) + 1);
         sb.append('-');
-        append2Digits(sb, cal.get(Calendar.DAY_OF_MONTH));
+        append2Digits(sb, SHARED_CAL.get(Calendar.DAY_OF_MONTH));
         sb.append(' ');
-        append2Digits(sb, cal.get(Calendar.HOUR_OF_DAY));
+        append2Digits(sb, SHARED_CAL.get(Calendar.HOUR_OF_DAY));
         sb.append(':');
-        append2Digits(sb, cal.get(Calendar.MINUTE));
+        append2Digits(sb, SHARED_CAL.get(Calendar.MINUTE));
 
         return sb.toString();
     }
@@ -36,18 +43,17 @@ public final class DateUtils {
     /**
      * Formats timestamp into compact string "YYYYMMDD_HHMMSS" suitable for filenames.
      */
-    public static String formatCompactDateTime(long timestamp) {
-        Calendar cal = Calendar.getInstance();
-        cal.setTime(new Date(timestamp));
+    public static synchronized String formatCompactDateTime(long timestamp) {
+        setSharedTime(timestamp);
 
         StringBuffer sb = new StringBuffer(15);
-        append4Digits(sb, cal.get(Calendar.YEAR));
-        append2Digits(sb, cal.get(Calendar.MONTH) + 1);
-        append2Digits(sb, cal.get(Calendar.DAY_OF_MONTH));
+        append4Digits(sb, SHARED_CAL.get(Calendar.YEAR));
+        append2Digits(sb, SHARED_CAL.get(Calendar.MONTH) + 1);
+        append2Digits(sb, SHARED_CAL.get(Calendar.DAY_OF_MONTH));
         sb.append('_');
-        append2Digits(sb, cal.get(Calendar.HOUR_OF_DAY));
-        append2Digits(sb, cal.get(Calendar.MINUTE));
-        append2Digits(sb, cal.get(Calendar.SECOND));
+        append2Digits(sb, SHARED_CAL.get(Calendar.HOUR_OF_DAY));
+        append2Digits(sb, SHARED_CAL.get(Calendar.MINUTE));
+        append2Digits(sb, SHARED_CAL.get(Calendar.SECOND));
 
         return sb.toString();
     }
@@ -55,16 +61,15 @@ public final class DateUtils {
     /**
      * Formats timestamp into date only "YYYY-MM-DD".
      */
-    public static String formatDate(long timestamp) {
-        Calendar cal = Calendar.getInstance();
-        cal.setTime(new Date(timestamp));
+    public static synchronized String formatDate(long timestamp) {
+        setSharedTime(timestamp);
 
         StringBuffer sb = new StringBuffer(10);
-        append4Digits(sb, cal.get(Calendar.YEAR));
+        append4Digits(sb, SHARED_CAL.get(Calendar.YEAR));
         sb.append('-');
-        append2Digits(sb, cal.get(Calendar.MONTH) + 1);
+        append2Digits(sb, SHARED_CAL.get(Calendar.MONTH) + 1);
         sb.append('-');
-        append2Digits(sb, cal.get(Calendar.DAY_OF_MONTH));
+        append2Digits(sb, SHARED_CAL.get(Calendar.DAY_OF_MONTH));
 
         return sb.toString();
     }
@@ -72,22 +77,21 @@ public final class DateUtils {
     /**
      * Formats timestamp into ISO 8601 "YYYY-MM-DDTHH:MM:SS".
      */
-    public static String formatIso8601(long timestamp) {
-        Calendar cal = Calendar.getInstance();
-        cal.setTime(new Date(timestamp));
+    public static synchronized String formatIso8601(long timestamp) {
+        setSharedTime(timestamp);
 
         StringBuffer sb = new StringBuffer(20);
-        append4Digits(sb, cal.get(Calendar.YEAR));
+        append4Digits(sb, SHARED_CAL.get(Calendar.YEAR));
         sb.append('-');
-        append2Digits(sb, cal.get(Calendar.MONTH) + 1);
+        append2Digits(sb, SHARED_CAL.get(Calendar.MONTH) + 1);
         sb.append('-');
-        append2Digits(sb, cal.get(Calendar.DAY_OF_MONTH));
+        append2Digits(sb, SHARED_CAL.get(Calendar.DAY_OF_MONTH));
         sb.append('T');
-        append2Digits(sb, cal.get(Calendar.HOUR_OF_DAY));
+        append2Digits(sb, SHARED_CAL.get(Calendar.HOUR_OF_DAY));
         sb.append(':');
-        append2Digits(sb, cal.get(Calendar.MINUTE));
+        append2Digits(sb, SHARED_CAL.get(Calendar.MINUTE));
         sb.append(':');
-        append2Digits(sb, cal.get(Calendar.SECOND));
+        append2Digits(sb, SHARED_CAL.get(Calendar.SECOND));
 
         return sb.toString();
     }

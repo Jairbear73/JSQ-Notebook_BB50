@@ -117,7 +117,7 @@ public class PageListScreen extends MainScreen implements ListFieldCallback {
 
         Page page = (Page) pages.elementAt(index);
 
-        String dateStr = DateUtils.formatDate(page.getModifiedTime());
+        String dateStr = page.getFormattedDate();
         int dateWidth = smallFont.getAdvance(dateStr);
         int rightMargin = 8;
         int dateX = width - dateWidth - rightMargin;
@@ -143,14 +143,24 @@ public class PageListScreen extends MainScreen implements ListFieldCallback {
         if (font.getAdvance(text) <= maxWidth) {
             return text;
         }
-        int len = text.length();
-        for (int i = len - 1; i >= 1; i--) {
-            String sub = text.substring(0, i) + "...";
-            if (font.getAdvance(sub) <= maxWidth) {
-                return sub;
+        int ellipsisW = font.getAdvance("...");
+        int targetW = maxWidth - ellipsisW;
+        if (targetW <= 0) {
+            return "...";
+        }
+        int low = 1;
+        int high = text.length() - 1;
+        int best = 1;
+        while (low <= high) {
+            int mid = (low + high) >>> 1;
+            if (font.getAdvance(text.substring(0, mid)) <= targetW) {
+                best = mid;
+                low = mid + 1;
+            } else {
+                high = mid - 1;
             }
         }
-        return text;
+        return text.substring(0, best) + "...";
     }
 
     public Object get(ListField listField, int index) {

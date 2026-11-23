@@ -22,6 +22,19 @@ public class Section implements Persistable {
     private Vector fieldDefinitions;
     private Vector pages;
 
+    private transient String cachedInfoStr;
+    private transient long cachedInfoTimestamp;
+
+    public String getSummaryInfo() {
+        if (cachedInfoStr == null || cachedInfoTimestamp != modifiedTime) {
+            int pageCount = pages != null ? pages.size() : 0;
+            cachedInfoStr = pageCount + (pageCount == 1 ? " page" : " pages") +
+                    " | Updated: " + com.jsq.notebook.util.DateUtils.formatDateTime(modifiedTime);
+            cachedInfoTimestamp = modifiedTime;
+        }
+        return cachedInfoStr;
+    }
+
     public Section() {
         this.id = 0;
         this.notebookId = 0;

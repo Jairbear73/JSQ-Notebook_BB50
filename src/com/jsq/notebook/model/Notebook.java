@@ -19,6 +19,21 @@ public class Notebook implements Persistable {
     private long modifiedTime;
     private Vector sections;
 
+    private transient String cachedInfoStr;
+    private transient long cachedInfoTimestamp;
+
+    public String getSummaryInfo() {
+        if (cachedInfoStr == null || cachedInfoTimestamp != modifiedTime) {
+            int secCount = sections != null ? sections.size() : 0;
+            int pageCount = getTotalPageCount();
+            cachedInfoStr = secCount + (secCount == 1 ? " section, " : " sections, ") +
+                    pageCount + (pageCount == 1 ? " page" : " pages") +
+                    " | " + com.jsq.notebook.util.DateUtils.formatDateTime(modifiedTime);
+            cachedInfoTimestamp = modifiedTime;
+        }
+        return cachedInfoStr;
+    }
+
     public Notebook() {
         this.id = 0;
         this.name = "";
