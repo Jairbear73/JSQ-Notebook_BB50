@@ -208,4 +208,76 @@ public final class StringUtils {
         }
         return true;
     }
+
+    /**
+     * Zero-allocation case-insensitive lexicographical comparison for CLDC 1.1.
+     */
+    public static int compareIgnoreCase(String a, String b) {
+        if (a == b) {
+            return 0;
+        }
+        if (a == null) {
+            return -1;
+        }
+        if (b == null) {
+            return 1;
+        }
+        int lenA = a.length();
+        int lenB = b.length();
+        int minLen = lenA < lenB ? lenA : lenB;
+        for (int i = 0; i < minLen; i++) {
+            char ca = Character.toLowerCase(a.charAt(i));
+            char cb = Character.toLowerCase(b.charAt(i));
+            if (ca != cb) {
+                return ca - cb;
+            }
+        }
+        return lenA - lenB;
+    }
+
+    public interface ItemComparator {
+        int compare(Object a, Object b);
+    }
+
+    /**
+     * Sorts a Vector in-place using quicksort (CLDC 1.1 compatible).
+     */
+    public static void sortVector(Vector v, ItemComparator cmp) {
+        if (v == null || cmp == null || v.size() <= 1) {
+            return;
+        }
+        quickSort(v, 0, v.size() - 1, cmp);
+    }
+
+    private static void quickSort(Vector v, int low, int high, ItemComparator cmp) {
+        if (low >= high) {
+            return;
+        }
+        int i = low;
+        int j = high;
+        Object pivot = v.elementAt((low + high) / 2);
+        while (i <= j) {
+            while (cmp.compare(v.elementAt(i), pivot) < 0) {
+                i++;
+            }
+            while (cmp.compare(v.elementAt(j), pivot) > 0) {
+                j--;
+            }
+            if (i <= j) {
+                if (i != j) {
+                    Object tmp = v.elementAt(i);
+                    v.setElementAt(v.elementAt(j), i);
+                    v.setElementAt(tmp, j);
+                }
+                i++;
+                j--;
+            }
+        }
+        if (low < j) {
+            quickSort(v, low, j, cmp);
+        }
+        if (i < high) {
+            quickSort(v, i, high, cmp);
+        }
+    }
 }

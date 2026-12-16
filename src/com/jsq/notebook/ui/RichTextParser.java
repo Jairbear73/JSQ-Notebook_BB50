@@ -448,6 +448,7 @@ public class RichTextParser {
          * unknown).
          */
         public int srcLine = -1;
+        public int cursorCol = 0;
 
         public ThemedLabelField(String text, Font font, int lightColor, int darkColor) {
             super(text, LabelField.FOCUSABLE);
@@ -469,12 +470,73 @@ public class RichTextParser {
 
         protected void onFocus(int direction) {
             super.onFocus(direction);
-            invalidate();
+            String text = getText();
+            if (text != null && text.length() > 0) {
+                if (direction < 0) {
+                    cursorCol = text.length();
+                } else if (direction > 0) {
+                    cursorCol = 0;
+                }
+            } else {
+                cursorCol = 0;
+            }
+            if (getScreen() != null) {
+                invalidate();
+            }
         }
 
         protected void onUnfocus() {
             super.onUnfocus();
-            invalidate();
+            if (getScreen() != null) {
+                invalidate();
+            }
+        }
+
+        public void setCursorCol(int col) {
+            String text = getText();
+            int maxCol = text != null ? text.length() : 0;
+            cursorCol = Math.max(0, Math.min(col, maxCol));
+            if (getScreen() != null) {
+                invalidate();
+            }
+        }
+
+        protected boolean navigationMovement(int dx, int dy, int status, int time) {
+            String text = getText();
+            int maxCol = text != null ? text.length() : 0;
+            if (dx > 0) {
+                if (cursorCol < maxCol) {
+                    cursorCol = Math.min(cursorCol + dx, maxCol);
+                    invalidate();
+                    ensureCursorVisible();
+                    return true;
+                }
+            } else if (dx < 0) {
+                if (cursorCol > 0) {
+                    cursorCol = Math.max(cursorCol + dx, 0);
+                    invalidate();
+                    ensureCursorVisible();
+                    return true;
+                }
+            }
+            return super.navigationMovement(dx, dy, status, time);
+        }
+
+        private void ensureCursorVisible() {
+            Font f = getFont();
+            int fontH = f != null ? f.getHeight() : 14;
+            int y = (getHeight() - fontH) / 2;
+            if (y < 0) y = 0;
+            String text = getText();
+            int cx = 1;
+            if (text != null && cursorCol > 0 && f != null) {
+                int col = Math.min(cursorCol, text.length());
+                cx = 1 + f.getAdvance(text.substring(0, col));
+            }
+            net.rim.device.api.ui.Screen scr = getScreen();
+            if (scr != null) {
+                scr.ensureRegionVisible(this, cx, y, 4, fontH);
+            }
         }
 
         protected void paint(Graphics g) {
@@ -486,13 +548,20 @@ public class RichTextParser {
         protected void drawFocus(Graphics g, boolean on) {
             if (on) {
                 boolean dark = AppSettings.getInstance().isDarkMode();
-                g.setColor(dark ? 0x9999AA : 0x888888);
-                int fontH = getFont().getHeight();
+                g.setColor(dark ? 0x93C5FD : 0x2563EB);
+                Font f = getFont();
+                int fontH = f != null ? f.getHeight() : 14;
                 int y = (getHeight() - fontH) / 2;
                 if (y < 0) {
                     y = 0;
                 }
-                g.fillRect(1, y, 2, fontH);
+                String text = getText();
+                int cx = 1;
+                if (text != null && cursorCol > 0 && f != null) {
+                    int col = Math.min(cursorCol, text.length());
+                    cx = 1 + f.getAdvance(text.substring(0, col));
+                }
+                g.fillRect(cx, y, 2, fontH);
             }
         }
     }
@@ -797,6 +866,94 @@ public class RichTextParser {
                 return ((Integer) rowSourceLines.elementAt(focusedRow)).intValue();
             }
             return srcLine >= 0 ? srcLine : 0;
+        }
+
+        public int getFocusedColCharOffset() {
+            if (page == null || rowSourceLines == null || focusedRow < 0 || focusedRow >= rowSourceLines.size()) {
+                return 0;
+            }
+            int noteLineIdx = ((Integer) rowSourceLines.elementAt(focusedRow)).intValue();
+            Vector lines = StringUtils.splitLines(page.getNotes());
+            if (noteLineIdx < 0 || noteLineIdx >= lines.size()) {
+                return 0;
+            }
+            String line = (String) lines.elementAt(noteLineIdx);
+            int barCount = 0;
+            for (int i = 0; i < line.length(); i++) {
+                if (line.charAt(i) == '|') {
+                    if (barCount == focusedCol) {
+                        int next = i + 1;
+                        while (next < line.length() && line.charAt(next) == ' ') {
+                            next++;
+                        }
+                        return next;
+                    }
+                    barCount++;
+                }
+            }
+            return 0;
+        }
+
+        public boolean setFocusedRowBySourceLine(int targetLine) {
+            if (rowSourceLines == null || rowSourceLines.size() == 0) {
+                return false;
+            }
+            int first = ((Integer) rowSourceLines.elementAt(0)).intValue();
+            int last = ((Integer) rowSourceLines.elementAt(rowSourceLines.size() - 1)).intValue();
+            if (targetLine < first || targetLine > last) {
+                return false;
+            }
+            int bestRow = 0;
+            for (int r = 0; r < rowSourceLines.size(); r++) {
+                int rLine = ((Integer) rowSourceLines.elementAt(r)).intValue();
+                if (rLine == targetLine) {
+                    bestRow = r;
+                    break;
+                }
+                if (rLine < targetLine) {
+                    bestRow = r;
+                }
+            }
+            focusedRow = bestRow;
+            net.rim.device.api.ui.Screen scr = getScreen();
+            if (scr != null) {
+                if (rowY != null && focusedRow < rowY.length && rowHeights != null && focusedRow < rowHeights.length) {
+                    scr.ensureRegionVisible(this, 0, rowY[focusedRow], getWidth(), rowHeights[focusedRow]);
+                }
+                invalidate();
+            }
+            return true;
+        }
+
+        public void setFocusedColByCharOffset(int charOffset) {
+            if (page == null || rowSourceLines == null || focusedRow < 0 || focusedRow >= rowSourceLines.size()) {
+                return;
+            }
+            int noteLineIdx = ((Integer) rowSourceLines.elementAt(focusedRow)).intValue();
+            Vector lines = StringUtils.splitLines(page.getNotes());
+            if (noteLineIdx < 0 || noteLineIdx >= lines.size()) {
+                return;
+            }
+            String line = (String) lines.elementAt(noteLineIdx);
+            int barCount = -1;
+            for (int i = 0; i <= charOffset && i < line.length(); i++) {
+                if (line.charAt(i) == '|') {
+                    barCount++;
+                }
+            }
+            if (barCount >= colCount) {
+                barCount = colCount - 1;
+            }
+            if (barCount >= 0 && barCount < colCount) {
+                focusedCol = barCount;
+                net.rim.device.api.ui.Screen scr = getScreen();
+                if (scr != null) {
+                    if (rowY != null && focusedRow < rowY.length && rowHeights != null && focusedRow < rowHeights.length) {
+                        scr.ensureRegionVisible(this, 0, rowY[focusedRow], getWidth(), rowHeights[focusedRow]);
+                    }
+                    invalidate();
+                }
+            }
         }
 
         public boolean handleTableClick() {
@@ -1272,6 +1429,7 @@ public class RichTextParser {
         private Vector wrappedLines;
         private int cachedHeight;
         private int focusedLine = 0;
+        public int cursorCol = 0;
         private int alertType = ALERT_NONE;
         private String alertTitle = null;
         /**
@@ -1361,11 +1519,11 @@ public class RichTextParser {
             if (count > 0) {
                 if (direction > 0) {
                     focusedLine = 0;
+                    cursorCol = 0;
                 } else if (direction < 0) {
                     focusedLine = count - 1;
+                    cursorCol = getLineLen(focusedLine);
                 }
-            } else {
-                focusedLine = 0;
             }
             invalidate();
         }
@@ -1382,25 +1540,75 @@ public class RichTextParser {
             if (dy > 0) {
                 if (focusedLine < numLines - 1) {
                     focusedLine++;
+                    int maxCol = getLineLen(focusedLine);
+                    if (cursorCol > maxCol) cursorCol = maxCol;
                     invalidate();
-                    net.rim.device.api.ui.Screen scr = getScreen();
-                    if (scr != null) {
-                        scr.ensureRegionVisible(this, 0, 6 + headerH + focusedLine * lineH, getWidth(), lineH);
-                    }
+                    ensureVisible(headerH, lineH);
                     return true;
                 }
             } else if (dy < 0) {
                 if (focusedLine > 0) {
                     focusedLine--;
+                    int maxCol = getLineLen(focusedLine);
+                    if (cursorCol > maxCol) cursorCol = maxCol;
                     invalidate();
-                    net.rim.device.api.ui.Screen scr = getScreen();
-                    if (scr != null) {
-                        scr.ensureRegionVisible(this, 0, 6 + headerH + focusedLine * lineH, getWidth(), lineH);
-                    }
+                    ensureVisible(headerH, lineH);
+                    return true;
+                }
+            }
+            if (dx > 0) {
+                int maxCol = getLineLen(focusedLine);
+                if (cursorCol < maxCol) {
+                    cursorCol = Math.min(cursorCol + dx, maxCol);
+                    invalidate();
+                    ensureVisible(headerH, lineH);
+                    return true;
+                } else if (focusedLine < numLines - 1) {
+                    focusedLine++;
+                    cursorCol = 0;
+                    invalidate();
+                    ensureVisible(headerH, lineH);
+                    return true;
+                }
+            } else if (dx < 0) {
+                if (cursorCol > 0) {
+                    cursorCol = Math.max(cursorCol + dx, 0);
+                    invalidate();
+                    ensureVisible(headerH, lineH);
+                    return true;
+                } else if (focusedLine > 0) {
+                    focusedLine--;
+                    cursorCol = getLineLen(focusedLine);
+                    invalidate();
+                    ensureVisible(headerH, lineH);
                     return true;
                 }
             }
             return super.navigationMovement(dx, dy, status, time);
+        }
+
+        private int getLineLen(int l) {
+            if (wrappedLines != null && l >= 0 && l < wrappedLines.size()) {
+                String s = (String) wrappedLines.elementAt(l);
+                return s != null ? s.length() : 0;
+            }
+            return 0;
+        }
+
+        private void ensureVisible(int headerH, int lineH) {
+            net.rim.device.api.ui.Screen scr = getScreen();
+            if (scr != null) {
+                int y = 6 + headerH + focusedLine * lineH;
+                int cx = 11;
+                if (wrappedLines != null && focusedLine >= 0 && focusedLine < wrappedLines.size()) {
+                    String l = (String) wrappedLines.elementAt(focusedLine);
+                    if (cursorCol > 0 && l != null) {
+                        int col = Math.min(cursorCol, l.length());
+                        cx = 11 + italicFont.getAdvance(l.substring(0, col));
+                    }
+                }
+                scr.ensureRegionVisible(this, cx, y, 4, lineH);
+            }
         }
 
         public void getFocusRect(XYRect rect) {
@@ -1412,11 +1620,78 @@ public class RichTextParser {
         protected void drawFocus(Graphics g, boolean on) {
             if (on) {
                 boolean dark = AppSettings.getInstance().isDarkMode();
-                g.setColor(dark ? 0x9999AA : 0x888888);
+                g.setColor(dark ? 0x93C5FD : 0x2563EB);
                 int headerH = (alertTitle != null) ? (boldFont.getHeight() + 4) : 0;
                 int lineH = italicFont.getHeight() + 4;
                 int y = 6 + headerH + focusedLine * lineH;
-                g.fillRect(11, y, 2, italicFont.getHeight());
+                int cx = 11;
+                if (wrappedLines != null && focusedLine >= 0 && focusedLine < wrappedLines.size()) {
+                    String l = (String) wrappedLines.elementAt(focusedLine);
+                    if (cursorCol > 0 && l != null) {
+                        int col = Math.min(cursorCol, l.length());
+                        cx = 11 + italicFont.getAdvance(l.substring(0, col));
+                    }
+                }
+                g.fillRect(cx, y, 2, italicFont.getHeight());
+            }
+        }
+
+        public int getFocusedSourceLine() {
+            if (lines == null || lines.size() == 0) {
+                return srcLine >= 0 ? srcLine : 0;
+            }
+            int count = 0;
+            for (int i = 0; i < lines.size(); i++) {
+                String l = (String) lines.elementAt(i);
+                Vector w = wrapText(l, italicFont, getWidth() - 28);
+                int numWrap = (w != null && w.size() > 0) ? w.size() : 1;
+                if (focusedLine < count + numWrap) {
+                    return (srcLine >= 0 ? srcLine : 0) + i;
+                }
+                count += numWrap;
+            }
+            return srcLine >= 0 ? srcLine : 0;
+        }
+
+        public boolean setFocusedLineBySourceLine(int targetLine) {
+            if (srcLine < 0 || lines == null || lines.size() == 0) {
+                return false;
+            }
+            if (targetLine < srcLine || targetLine >= srcLine + lines.size()) {
+                return false;
+            }
+            int rel = targetLine - srcLine;
+            int count = 0;
+            int wrapW = getWidth() > 28 ? (getWidth() - 28) : (Graphics.getScreenWidth() - 28);
+            for (int i = 0; i < rel; i++) {
+                String l = (String) lines.elementAt(i);
+                Vector w = wrapText(l, italicFont, wrapW);
+                count += (w != null && w.size() > 0) ? w.size() : 1;
+            }
+            int maxLines = wrappedLines != null ? wrappedLines.size() : 1;
+            focusedLine = Math.max(0, Math.min(count, maxLines - 1));
+            if (getScreen() != null) {
+                int headerH = (alertTitle != null) ? (boldFont.getHeight() + 4) : 0;
+                int lineH = italicFont.getHeight() + 4;
+                ensureVisible(headerH, lineH);
+                invalidate();
+            }
+            return true;
+        }
+
+        public int getCursorCharOffset() {
+            int lineLen = getLineLen(focusedLine);
+            int col = Math.min(cursorCol, lineLen);
+            return 2 + col;
+        }
+
+        public void setCursorCharOffset(int offset) {
+            int col = offset - 2;
+            if (col < 0) col = 0;
+            int len = getLineLen(focusedLine);
+            cursorCol = Math.min(col, len);
+            if (getScreen() != null) {
+                invalidate();
             }
         }
 
@@ -1499,6 +1774,7 @@ public class RichTextParser {
         private Vector wrappedLines;
         private int cachedHeight;
         private int focusedLine = 0;
+        public int cursorCol = 0;
         /**
          * Source line index in the notes string this field was rendered from (-1 if
          * unknown).
@@ -1542,11 +1818,11 @@ public class RichTextParser {
             if (count > 0) {
                 if (direction > 0) {
                     focusedLine = 0;
+                    cursorCol = 0;
                 } else if (direction < 0) {
                     focusedLine = count - 1;
+                    cursorCol = getLineLen(focusedLine);
                 }
-            } else {
-                focusedLine = 0;
             }
             invalidate();
         }
@@ -1558,30 +1834,79 @@ public class RichTextParser {
 
         protected boolean navigationMovement(int dx, int dy, int status, int time) {
             int numLines = wrappedLines != null ? wrappedLines.size() : 1;
+            int lineH = monoFont.getHeight() + 3;
             if (dy > 0) {
                 if (focusedLine < numLines - 1) {
                     focusedLine++;
+                    int maxCol = getLineLen(focusedLine);
+                    if (cursorCol > maxCol) cursorCol = maxCol;
                     invalidate();
-                    net.rim.device.api.ui.Screen scr = getScreen();
-                    if (scr != null) {
-                        int lineH = monoFont.getHeight() + 3;
-                        scr.ensureRegionVisible(this, 0, 6 + focusedLine * lineH, getWidth(), lineH);
-                    }
+                    ensureVisible(lineH);
                     return true;
                 }
             } else if (dy < 0) {
                 if (focusedLine > 0) {
                     focusedLine--;
+                    int maxCol = getLineLen(focusedLine);
+                    if (cursorCol > maxCol) cursorCol = maxCol;
                     invalidate();
-                    net.rim.device.api.ui.Screen scr = getScreen();
-                    if (scr != null) {
-                        int lineH = monoFont.getHeight() + 3;
-                        scr.ensureRegionVisible(this, 0, 6 + focusedLine * lineH, getWidth(), lineH);
-                    }
+                    ensureVisible(lineH);
+                    return true;
+                }
+            }
+            if (dx > 0) {
+                int maxCol = getLineLen(focusedLine);
+                if (cursorCol < maxCol) {
+                    cursorCol = Math.min(cursorCol + dx, maxCol);
+                    invalidate();
+                    ensureVisible(lineH);
+                    return true;
+                } else if (focusedLine < numLines - 1) {
+                    focusedLine++;
+                    cursorCol = 0;
+                    invalidate();
+                    ensureVisible(lineH);
+                    return true;
+                }
+            } else if (dx < 0) {
+                if (cursorCol > 0) {
+                    cursorCol = Math.max(cursorCol + dx, 0);
+                    invalidate();
+                    ensureVisible(lineH);
+                    return true;
+                } else if (focusedLine > 0) {
+                    focusedLine--;
+                    cursorCol = getLineLen(focusedLine);
+                    invalidate();
+                    ensureVisible(lineH);
                     return true;
                 }
             }
             return super.navigationMovement(dx, dy, status, time);
+        }
+
+        private int getLineLen(int l) {
+            if (wrappedLines != null && l >= 0 && l < wrappedLines.size()) {
+                String s = (String) wrappedLines.elementAt(l);
+                return s != null ? s.length() : 0;
+            }
+            return 0;
+        }
+
+        private void ensureVisible(int lineH) {
+            net.rim.device.api.ui.Screen scr = getScreen();
+            if (scr != null) {
+                int y = 6 + focusedLine * lineH;
+                int cx = 8;
+                if (wrappedLines != null && focusedLine >= 0 && focusedLine < wrappedLines.size()) {
+                    String l = (String) wrappedLines.elementAt(focusedLine);
+                    if (cursorCol > 0 && l != null) {
+                        int col = Math.min(cursorCol, l.length());
+                        cx = 8 + monoFont.getAdvance(l.substring(0, col));
+                    }
+                }
+                scr.ensureRegionVisible(this, cx, y, 4, lineH);
+            }
         }
 
         public void getFocusRect(XYRect rect) {
@@ -1592,10 +1917,77 @@ public class RichTextParser {
         protected void drawFocus(Graphics g, boolean on) {
             if (on) {
                 boolean dark = AppSettings.getInstance().isDarkMode();
-                g.setColor(dark ? 0x9999AA : 0x888888);
+                g.setColor(dark ? 0x93C5FD : 0x2563EB);
                 int lineH = monoFont.getHeight() + 3;
                 int y = 6 + focusedLine * lineH;
-                g.fillRect(8, y, 2, monoFont.getHeight());
+                int cx = 8;
+                if (wrappedLines != null && focusedLine >= 0 && focusedLine < wrappedLines.size()) {
+                    String l = (String) wrappedLines.elementAt(focusedLine);
+                    if (cursorCol > 0 && l != null) {
+                        int col = Math.min(cursorCol, l.length());
+                        cx = 8 + monoFont.getAdvance(l.substring(0, col));
+                    }
+                }
+                g.fillRect(cx, y, 2, monoFont.getHeight());
+            }
+        }
+
+        public int getFocusedSourceLine() {
+            if (codeLines == null || codeLines.size() == 0) {
+                return (srcLine >= 0 ? srcLine + 1 : 0);
+            }
+            int count = 0;
+            for (int i = 0; i < codeLines.size(); i++) {
+                String l = (String) codeLines.elementAt(i);
+                Vector w = wrapText(l, monoFont, getWidth() - 24);
+                int numWrap = (w != null && w.size() > 0) ? w.size() : 1;
+                if (focusedLine < count + numWrap) {
+                    return (srcLine >= 0 ? srcLine + 1 : 0) + i;
+                }
+                count += numWrap;
+            }
+            return (srcLine >= 0 ? srcLine + 1 : 0);
+        }
+
+        public boolean setFocusedLineBySourceLine(int targetLine) {
+            if (srcLine < 0 || codeLines == null) {
+                return false;
+            }
+            if (targetLine < srcLine || targetLine > srcLine + codeLines.size()) {
+                return false;
+            }
+            int rel = targetLine - (srcLine + 1);
+            if (rel < 0) {
+                focusedLine = 0;
+            } else {
+                int count = 0;
+                int wrapW = getWidth() > 24 ? (getWidth() - 24) : (Graphics.getScreenWidth() - 24);
+                for (int i = 0; i < rel && i < codeLines.size(); i++) {
+                    String l = (String) codeLines.elementAt(i);
+                    Vector w = wrapText(l, monoFont, wrapW);
+                    count += (w != null && w.size() > 0) ? w.size() : 1;
+                }
+                int maxLines = wrappedLines != null ? wrappedLines.size() : 1;
+                focusedLine = Math.max(0, Math.min(count, maxLines - 1));
+            }
+            if (getScreen() != null) {
+                int lineH = monoFont.getHeight() + 3;
+                ensureVisible(lineH);
+                invalidate();
+            }
+            return true;
+        }
+
+        public int getCursorCharOffset() {
+            int lineLen = getLineLen(focusedLine);
+            return Math.min(cursorCol, lineLen);
+        }
+
+        public void setCursorCharOffset(int offset) {
+            int len = getLineLen(focusedLine);
+            cursorCol = Math.min(offset, len);
+            if (getScreen() != null) {
+                invalidate();
             }
         }
 
@@ -2136,11 +2528,86 @@ public class RichTextParser {
         private int lightColorOverride;
         private int darkColorOverride;
         private int focusedLine = 0;
+        public int cursorCol = 0;
         /**
          * Source line index in the notes string this field was rendered from (-1 if
          * unknown).
          */
         public int srcLine = -1;
+
+        public int getLineLength(int lineIdx) {
+            if (lineLayouts == null || lineIdx < 0 || lineIdx >= lineLayouts.size()) return 0;
+            Vector lineWords = (Vector) lineLayouts.elementAt(lineIdx);
+            int len = 0;
+            for (int w = 0; w < lineWords.size(); w++) {
+                Word word = (Word) lineWords.elementAt(w);
+                for (int f = 0; f < word.fragments.size(); f++) {
+                    Fragment frag = (Fragment) word.fragments.elementAt(f);
+                    len += frag.text.length();
+                }
+            }
+            return len;
+        }
+
+        public int getCursorX(int lineIdx, int col) {
+            if (lineLayouts == null || lineIdx < 0 || lineIdx >= lineLayouts.size()) return 1;
+            Vector lineWords = (Vector) lineLayouts.elementAt(lineIdx);
+            int remaining = col;
+            int x = 1;
+            for (int w = 0; w < lineWords.size(); w++) {
+                Word word = (Word) lineWords.elementAt(w);
+                for (int f = 0; f < word.fragments.size(); f++) {
+                    Fragment frag = (Fragment) word.fragments.elementAt(f);
+                    int fragLen = frag.text.length();
+                    if (remaining <= fragLen) {
+                        if (remaining > 0) {
+                            x += frag.font.getAdvance(frag.text.substring(0, remaining));
+                        }
+                        return x;
+                    } else {
+                        x += frag.width;
+                        remaining -= fragLen;
+                    }
+                }
+            }
+            return x;
+        }
+
+        public int getTotalCharOffset() {
+            int offset = 0;
+            for (int l = 0; l < focusedLine; l++) {
+                offset += getLineLength(l);
+            }
+            offset += cursorCol;
+            return offset;
+        }
+
+        public void setTotalCharOffset(int totalOffset) {
+            if (lineLayouts == null || lineLayouts.size() == 0) {
+                focusedLine = 0;
+                cursorCol = 0;
+                if (getScreen() != null) {
+                    invalidate();
+                }
+                return;
+            }
+            int remaining = totalOffset;
+            for (int l = 0; l < lineLayouts.size(); l++) {
+                int len = getLineLength(l);
+                if (remaining <= len || l == lineLayouts.size() - 1) {
+                    focusedLine = l;
+                    cursorCol = Math.max(0, Math.min(remaining, len));
+                    if (getScreen() != null) {
+                        invalidate();
+                    }
+                    return;
+                }
+                remaining -= len;
+            }
+            if (getScreen() != null) {
+                invalidate();
+            }
+        }
 
         public RichParagraphField(Vector segments) {
             this(segments, null, -1, -1);
@@ -2161,14 +2628,15 @@ public class RichTextParser {
 
         protected void onFocus(int direction) {
             super.onFocus(direction);
-            if (lineLayouts != null && lineLayouts.size() > 0) {
+            int numLines = lineLayouts != null ? lineLayouts.size() : 1;
+            if (numLines > 0) {
                 if (direction > 0) {
                     focusedLine = 0;
+                    cursorCol = 0;
                 } else if (direction < 0) {
-                    focusedLine = lineLayouts.size() - 1;
+                    focusedLine = numLines - 1;
+                    cursorCol = getLineLength(focusedLine);
                 }
-            } else {
-                focusedLine = 0;
             }
             invalidate();
         }
@@ -2183,41 +2651,77 @@ public class RichTextParser {
             if (dy > 0) {
                 if (focusedLine < numLines - 1) {
                     focusedLine++;
+                    int maxCol = getLineLength(focusedLine);
+                    if (cursorCol > maxCol) cursorCol = maxCol;
                     invalidate();
-                    net.rim.device.api.ui.Screen scr = getScreen();
-                    if (scr != null) {
-                        int lineH = baseFont.getHeight() + 4;
-                        scr.ensureRegionVisible(this, 0, 2 + focusedLine * lineH, getWidth(), lineH);
-                    }
+                    ensureLineVisible(focusedLine);
                     return true;
                 }
             } else if (dy < 0) {
                 if (focusedLine > 0) {
                     focusedLine--;
+                    int maxCol = getLineLength(focusedLine);
+                    if (cursorCol > maxCol) cursorCol = maxCol;
                     invalidate();
-                    net.rim.device.api.ui.Screen scr = getScreen();
-                    if (scr != null) {
-                        int lineH = baseFont.getHeight() + 4;
-                        scr.ensureRegionVisible(this, 0, 2 + focusedLine * lineH, getWidth(), lineH);
-                    }
+                    ensureLineVisible(focusedLine);
+                    return true;
+                }
+            }
+            if (dx > 0) {
+                int maxCol = getLineLength(focusedLine);
+                if (cursorCol < maxCol) {
+                    cursorCol = Math.min(cursorCol + dx, maxCol);
+                    invalidate();
+                    ensureLineVisible(focusedLine);
+                    return true;
+                } else if (focusedLine < numLines - 1) {
+                    focusedLine++;
+                    cursorCol = 0;
+                    invalidate();
+                    ensureLineVisible(focusedLine);
+                    return true;
+                }
+            } else if (dx < 0) {
+                if (cursorCol > 0) {
+                    cursorCol = Math.max(cursorCol + dx, 0);
+                    invalidate();
+                    ensureLineVisible(focusedLine);
+                    return true;
+                } else if (focusedLine > 0) {
+                    focusedLine--;
+                    cursorCol = getLineLength(focusedLine);
+                    invalidate();
+                    ensureLineVisible(focusedLine);
                     return true;
                 }
             }
             return super.navigationMovement(dx, dy, status, time);
         }
 
+        private void ensureLineVisible(int line) {
+            net.rim.device.api.ui.Screen scr = getScreen();
+            if (scr != null) {
+                int fontH = baseFontOverride != null ? baseFontOverride.getHeight() : baseFont.getHeight();
+                int lineH = fontH + 4;
+                int cx = getCursorX(line, cursorCol);
+                scr.ensureRegionVisible(this, cx, 2 + line * lineH, 4, lineH);
+            }
+        }
+
         public void getFocusRect(XYRect rect) {
-            int lineH = baseFont.getHeight() + 4;
+            int lineH = (baseFontOverride != null ? baseFontOverride.getHeight() : baseFont.getHeight()) + 4;
             rect.set(0, 2 + focusedLine * lineH, getWidth(), lineH);
         }
 
         protected void drawFocus(Graphics g, boolean on) {
             if (on) {
                 boolean dark = AppSettings.getInstance().isDarkMode();
-                g.setColor(dark ? 0x9999AA : 0x888888);
-                int lineH = baseFont.getHeight() + 4;
+                g.setColor(dark ? 0x93C5FD : 0x2563EB);
+                int fontH = baseFontOverride != null ? baseFontOverride.getHeight() : baseFont.getHeight();
+                int lineH = fontH + 4;
                 int y = 2 + focusedLine * lineH;
-                g.fillRect(1, y, 2, baseFont.getHeight());
+                int cx = getCursorX(focusedLine, cursorCol);
+                g.fillRect(cx, y, 2, fontH);
             }
         }
 
@@ -2626,5 +3130,103 @@ public class RichTextParser {
             }
         }
         return sb.toString();
+    }
+
+    /**
+     * Maps a clean/rendered character offset back to the raw markdown line character offset.
+     */
+    public static int mapCleanOffsetToRaw(String rawText, int cleanOffset) {
+        if (rawText == null || cleanOffset <= 0) {
+            return 0;
+        }
+        if (!hasInlineMarkup(rawText)) {
+            return Math.min(cleanOffset, rawText.length());
+        }
+        int len = rawText.length();
+        int rawIdx = 0;
+        int cleanIdx = 0;
+        while (rawIdx < len && cleanIdx < cleanOffset) {
+            char c = rawText.charAt(rawIdx);
+            if (c == '*' || c == '_' || c == '~' || c == '=' || c == '`') {
+                rawIdx++;
+            } else if (c == '<' && rawIdx + 4 < len
+                    && (rawText.charAt(rawIdx + 1) == 'k' || rawText.charAt(rawIdx + 1) == 'K')
+                    && (rawText.charAt(rawIdx + 2) == 'b' || rawText.charAt(rawIdx + 2) == 'B')
+                    && (rawText.charAt(rawIdx + 3) == 'd' || rawText.charAt(rawIdx + 3) == 'D')
+                    && rawText.charAt(rawIdx + 4) == '>') {
+                rawIdx += 5;
+            } else if (c == '<' && rawIdx + 5 < len && rawText.charAt(rawIdx + 1) == '/'
+                    && (rawText.charAt(rawIdx + 2) == 'k' || rawText.charAt(rawIdx + 2) == 'K')
+                    && (rawText.charAt(rawIdx + 3) == 'b' || rawText.charAt(rawIdx + 3) == 'B')
+                    && (rawText.charAt(rawIdx + 4) == 'd' || rawText.charAt(rawIdx + 4) == 'D')
+                    && rawText.charAt(rawIdx + 5) == '>') {
+                rawIdx += 6;
+            } else if (c == '[' && rawText.indexOf("](", rawIdx) > rawIdx && rawText.indexOf(')', rawText.indexOf("](", rawIdx)) > 0) {
+                int mid = rawText.indexOf("](", rawIdx);
+                int close = rawText.indexOf(')', mid);
+                String linkText = rawText.substring(rawIdx + 1, mid);
+                int remainingInLink = cleanOffset - cleanIdx;
+                if (remainingInLink <= linkText.length()) {
+                    return (rawIdx + 1) + remainingInLink;
+                } else {
+                    cleanIdx += linkText.length();
+                    rawIdx = close + 1;
+                }
+            } else {
+                rawIdx++;
+                cleanIdx++;
+            }
+        }
+        return Math.min(rawIdx, len);
+    }
+
+    /**
+     * Maps a raw markdown line character offset to the clean/rendered character offset.
+     */
+    public static int mapRawOffsetToClean(String rawText, int rawOffset) {
+        if (rawText == null || rawOffset <= 0) {
+            return 0;
+        }
+        if (!hasInlineMarkup(rawText)) {
+            return Math.min(rawOffset, rawText.length());
+        }
+        int len = Math.min(rawOffset, rawText.length());
+        int cleanIdx = 0;
+        int i = 0;
+        while (i < len) {
+            char c = rawText.charAt(i);
+            if (c == '*' || c == '_' || c == '~' || c == '=' || c == '`') {
+                i++;
+            } else if (c == '<' && i + 4 < len
+                    && (rawText.charAt(i + 1) == 'k' || rawText.charAt(i + 1) == 'K')
+                    && (rawText.charAt(i + 2) == 'b' || rawText.charAt(i + 2) == 'B')
+                    && (rawText.charAt(i + 3) == 'd' || rawText.charAt(i + 3) == 'D')
+                    && rawText.charAt(i + 4) == '>') {
+                i += 5;
+            } else if (c == '<' && i + 5 < len && rawText.charAt(i + 1) == '/'
+                    && (rawText.charAt(i + 2) == 'k' || rawText.charAt(i + 2) == 'K')
+                    && (rawText.charAt(i + 3) == 'b' || rawText.charAt(i + 3) == 'B')
+                    && (rawText.charAt(i + 4) == 'd' || rawText.charAt(i + 4) == 'D')
+                    && rawText.charAt(i + 5) == '>') {
+                i += 6;
+            } else if (c == '[' && rawText.indexOf("](", i) > i && rawText.indexOf(')', rawText.indexOf("](", i)) > 0) {
+                int mid = rawText.indexOf("](", i);
+                int close = rawText.indexOf(')', mid);
+                if (len <= mid) {
+                    cleanIdx += (len - (i + 1));
+                    break;
+                } else if (len <= close) {
+                    cleanIdx += (mid - (i + 1));
+                    break;
+                } else {
+                    cleanIdx += (mid - (i + 1));
+                    i = close + 1;
+                }
+            } else {
+                cleanIdx++;
+                i++;
+            }
+        }
+        return cleanIdx;
     }
 }

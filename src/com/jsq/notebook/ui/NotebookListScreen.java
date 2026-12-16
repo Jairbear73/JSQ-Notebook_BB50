@@ -3,10 +3,12 @@ package com.jsq.notebook.ui;
 import com.jsq.notebook.export.NotebookBackupManager;
 import com.jsq.notebook.export.NotebookImportManager;
 import com.jsq.notebook.export.PageExportManager;
+import com.jsq.notebook.model.AppSettings;
 import com.jsq.notebook.model.Notebook;
 import com.jsq.notebook.storage.NotebookStoreManager;
 import com.jsq.notebook.util.DateUtils;
 import com.jsq.notebook.util.ProgressListener;
+import com.jsq.notebook.util.StringUtils;
 import net.rim.device.api.ui.Field;
 import net.rim.device.api.ui.FieldChangeListener;
 import net.rim.device.api.ui.Font;
@@ -65,20 +67,50 @@ public class NotebookListScreen extends MainScreen implements ListFieldCallback 
     }
 
     private void refreshList() {
-        // Save the currently highlighted index before resizing the list
+        // Save the currently highlighted item before resizing/sorting the list
+        Notebook selected = getSelectedNotebook();
         int currentIndex = listField.getSelectedIndex();
 
-        notebooks = NotebookStoreManager.getInstance().getNotebooks();
-        int count = notebooks != null ? notebooks.size() : 0;
+        Vector raw = NotebookStoreManager.getInstance().getNotebooks();
+        if (raw != null) {
+            notebooks = new Vector(raw.size());
+            for (int i = 0; i < raw.size(); i++) {
+                notebooks.addElement(raw.elementAt(i));
+            }
+            final boolean sortByDate = AppSettings.getInstance().isNotebookSortByDate();
+            StringUtils.sortVector(notebooks, new StringUtils.ItemComparator() {
+                public int compare(Object a, Object b) {
+                    Notebook nbA = (Notebook) a;
+                    Notebook nbB = (Notebook) b;
+                    if (sortByDate) {
+                        long tA = nbA.getModifiedTime();
+                        long tB = nbB.getModifiedTime();
+                        if (tA != tB) {
+                            return tB > tA ? 1 : -1;
+                        }
+                    }
+                    return StringUtils.compareIgnoreCase(nbA.getName(), nbB.getName());
+                }
+            });
+        } else {
+            notebooks = new Vector();
+        }
+
+        int count = notebooks.size();
         listField.setSize(count);
 
         if (count > 0) {
-            // Restore the previous index if valid, or clamp to the last item
-            if (currentIndex >= 0) {
-                listField.setSelectedIndex(currentIndex < count ? currentIndex : count - 1);
-            } else {
-                listField.setSelectedIndex(0);
+            int newIndex = -1;
+            if (selected != null) {
+                newIndex = notebooks.indexOf(selected);
             }
+            if (newIndex < 0 && currentIndex >= 0) {
+                newIndex = currentIndex < count ? currentIndex : count - 1;
+            }
+            if (newIndex < 0) {
+                newIndex = 0;
+            }
+            listField.setSelectedIndex(newIndex);
         }
     }
 
@@ -685,6 +717,15 @@ public class NotebookListScreen extends MainScreen implements ListFieldCallback 
         menu.add(new MenuItem("Restore All", 155, 55) {
             public void run() {
                 promptRestoreNotebooks();
+            }
+        });
+
+        final boolean sortByDate = AppSettings.getInstance().isNotebookSortByDate();
+        menu.add(new MenuItem(sortByDate ? "Sort by Name" : "Sort by Date", 158, 58) {
+            public void run() {
+                AppSettings.getInstance().setNotebookSortByDate(!sortByDate);
+                AppSettings.getInstance().save();
+                refreshList();
             }
         });
 

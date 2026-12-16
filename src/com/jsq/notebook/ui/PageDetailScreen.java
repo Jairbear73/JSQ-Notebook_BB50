@@ -59,6 +59,8 @@ public class PageDetailScreen extends MainScreen {
 
     /** Source line index (in page notes) that had focus when last in view mode. */
     private int viewFocusedSourceLine = 0;
+    /** Horizontal character offset within that line. */
+    private int viewFocusedCharOffset = 0;
 
     public PageDetailScreen(Notebook notebook, Section section, Page page, boolean startInEditMode) {
         super(MainScreen.VERTICAL_SCROLL | MainScreen.VERTICAL_SCROLLBAR);
@@ -75,17 +77,43 @@ public class PageDetailScreen extends MainScreen {
     }
 
     public void switchMode(boolean editMode) {
-        // If we are currently leaving Edit Mode, capture the cursor's source line first
-        if (this.isEditMode && !editMode && notesEditField != null) {
-            String text = notesEditField.getText();
-            int cursor = notesEditField.getCursorPosition();
-            int lineIdx = 0;
-            for (int i = 0; i < cursor && i < text.length(); i++) {
-                if (text.charAt(i) == '\n') {
-                    lineIdx++;
+        if (!this.isEditMode && editMode) {
+            // Leaving View Mode, entering Edit Mode -> capture current view focus line and
+            // char offset
+            Field focused = getDeepestFocusedField();
+            if (focused != null) {
+                if (viewContentManager != null && viewContentManager.getFieldCount() > 0
+                        && focused == viewContentManager.getField(0)) {
+                    viewFocusedSourceLine = -1;
+                    viewFocusedCharOffset = getCharOffsetOfFocusedField(focused);
+                } else {
+                    viewFocusedSourceLine = getSrcLineOfFocusedField(focused);
+                    viewFocusedCharOffset = getCharOffsetOfFocusedField(focused);
                 }
             }
-            viewFocusedSourceLine = lineIdx;
+        } else if (this.isEditMode && !editMode) {
+            // Leaving Edit Mode, entering View Mode -> capture edit cursor position
+            if (titleEditField != null && titleEditField.isFocus()) {
+                viewFocusedSourceLine = -1;
+                viewFocusedCharOffset = titleEditField.getCursorPosition();
+            } else if (notesEditField != null) {
+                String text = notesEditField.getText();
+                int cursor = notesEditField.getCursorPosition();
+                if (cursor < 0)
+                    cursor = 0;
+                if (cursor > text.length())
+                    cursor = text.length();
+                int lineIdx = 0;
+                int lineStart = 0;
+                for (int i = 0; i < cursor && i < text.length(); i++) {
+                    if (text.charAt(i) == '\n') {
+                        lineIdx++;
+                        lineStart = i + 1;
+                    }
+                }
+                viewFocusedSourceLine = lineIdx;
+                viewFocusedCharOffset = cursor - lineStart;
+            }
         }
 
         this.isEditMode = editMode;
@@ -192,17 +220,50 @@ public class PageDetailScreen extends MainScreen {
         // Add manager to screen FIRST so fields have a valid screen reference
         add(viewContentManager);
 
-        // Restore focus to the corresponding source line field in view mode
-        if (viewFocusedSourceLine > 0) {
-            int fieldCount = viewContentManager.getFieldCount();
-            for (int i = 0; i < fieldCount; i++) {
-                Field f = viewContentManager.getField(i);
-                int fLine = getSrcLineOfFocusedField(f);
-                if (fLine == viewFocusedSourceLine) {
-                    f.setFocus();
-                    break;
+        // Restore focus to the corresponding source line field in view mode (deferred
+        // so field layout/wrapping is ready before setting horizontal cursor offset)
+        if (viewFocusedSourceLine != 0 || viewFocusedCharOffset > 0) {
+            final int targetLine = viewFocusedSourceLine;
+            final int targetCol = viewFocusedCharOffset;
+            final VerticalFieldManager targetMgr = viewContentManager;
+            UiApplication.getUiApplication().invokeLater(new Runnable() {
+                public void run() {
+                    if (targetMgr == null || targetMgr.getScreen() == null) {
+                        return;
+                    }
+                    if (targetLine == -1) {
+                        if (targetMgr.getFieldCount() > 0) {
+                            Field titleF = targetMgr.getField(0);
+                            if (titleF.getScreen() != null) {
+                                titleF.setFocus();
+                                setCharOffsetOfFocusedField(titleF, targetCol);
+                            }
+                        }
+                        return;
+                    }
+                    int fieldCount = targetMgr.getFieldCount();
+                    for (int i = 0; i < fieldCount; i++) {
+                        Field f = targetMgr.getField(i);
+                        boolean matched = false;
+                        if (f instanceof RichTextParser.TableField) {
+                            matched = ((RichTextParser.TableField) f).setFocusedRowBySourceLine(targetLine);
+                        } else if (f instanceof RichTextParser.BlockquoteField) {
+                            matched = ((RichTextParser.BlockquoteField) f).setFocusedLineBySourceLine(targetLine);
+                        } else if (f instanceof RichTextParser.CodeBlockField) {
+                            matched = ((RichTextParser.CodeBlockField) f).setFocusedLineBySourceLine(targetLine);
+                        } else if (getSrcLineOfFocusedField(f) == targetLine) {
+                            matched = true;
+                        }
+                        if (matched) {
+                            if (f.getScreen() != null) {
+                                f.setFocus();
+                                setCharOffsetOfFocusedField(f, targetCol);
+                            }
+                            break;
+                        }
+                    }
                 }
-            }
+            });
         }
     }
 
@@ -247,10 +308,23 @@ public class PageDetailScreen extends MainScreen {
         // Add manager to screen FIRST so the focus chain is valid
         add(editContentManager);
 
-        // Restore cursor to the notes line that was focused in view mode (deferred to
-        // ensure layout is ready)
-        if (viewFocusedSourceLine > 0 && page.getNotes() != null && page.getNotes().length() > 0) {
+        // Restore cursor to the title or notes line that was focused in view mode
+        if (viewFocusedSourceLine == -1) {
+            final int targetCol = viewFocusedCharOffset;
+            UiApplication.getUiApplication().invokeLater(new Runnable() {
+                public void run() {
+                    if (titleEditField != null && titleEditField.getScreen() != null) {
+                        String t = titleEditField.getText();
+                        int pos = Math.max(0, Math.min(targetCol, t != null ? t.length() : 0));
+                        titleEditField.setCursorPosition(pos);
+                        titleEditField.setFocus();
+                    }
+                }
+            });
+        } else if ((viewFocusedSourceLine > 0 || viewFocusedCharOffset > 0) && page.getNotes() != null
+                && page.getNotes().length() > 0) {
             final int targetLine = viewFocusedSourceLine;
+            final int targetCol = viewFocusedCharOffset;
             UiApplication.getUiApplication().invokeLater(new Runnable() {
                 public void run() {
                     if (notesEditField != null && page.getNotes() != null) {
@@ -259,6 +333,11 @@ public class PageDetailScreen extends MainScreen {
                         for (int i = 0; i < targetLine && i < notesLines.size(); i++) {
                             offset += ((String) notesLines.elementAt(i)).length() + 1; // +1 for newline
                         }
+                        int lineLen = (targetLine < notesLines.size())
+                                ? ((String) notesLines.elementAt(targetLine)).length()
+                                : 0;
+                        int col = Math.min(targetCol, lineLen);
+                        offset += col;
                         if (offset > page.getNotes().length()) {
                             offset = page.getNotes().length();
                         }
@@ -607,24 +686,29 @@ public class PageDetailScreen extends MainScreen {
                 || (f instanceof net.rim.device.api.ui.component.BitmapField);
     }
 
+    private Field getDeepestFocusedField() {
+        Field focused = null;
+        Manager mgr = getMainManager();
+        while (mgr != null) {
+            int idx = mgr.getFieldWithFocusIndex();
+            if (idx < 0)
+                break;
+            Field child = mgr.getField(idx);
+            if (child instanceof Manager) {
+                mgr = (Manager) child;
+            } else {
+                focused = child;
+                break;
+            }
+        }
+        return focused;
+    }
+
     protected boolean navigationClick(int status, int time) {
         if (!isEditMode) {
             // Walk up the focus hierarchy: the deepest focused field tells us
             // whether the user clicked on an interactive element or plain text.
-            Field focused = null;
-            Manager mgr = getMainManager();
-            while (mgr != null) {
-                int idx = mgr.getFieldWithFocusIndex();
-                if (idx < 0)
-                    break;
-                Field child = mgr.getField(idx);
-                if (child instanceof Manager) {
-                    mgr = (Manager) child;
-                } else {
-                    focused = child;
-                    break;
-                }
-            }
+            Field focused = getDeepestFocusedField();
 
             if (focused instanceof RichTextParser.TableField) {
                 RichTextParser.TableField tf = (RichTextParser.TableField) focused;
@@ -632,6 +716,7 @@ public class PageDetailScreen extends MainScreen {
                     return true;
                 }
                 viewFocusedSourceLine = tf.getFocusedSourceLine();
+                viewFocusedCharOffset = tf.getFocusedColCharOffset();
                 switchMode(true);
                 return true;
             }
@@ -640,8 +725,10 @@ public class PageDetailScreen extends MainScreen {
                 // Fire the interactive element (button, checkbox, image)
                 return super.navigationClick(status, time);
             }
-            // Plain text area clicked — record view focus line then enter edit mode
+            // Plain text area clicked — record view focus line and char offset then enter
+            // edit mode
             viewFocusedSourceLine = getSrcLineOfFocusedField(focused);
+            viewFocusedCharOffset = getCharOffsetOfFocusedField(focused);
             switchMode(true);
             return true;
         }
@@ -666,11 +753,11 @@ public class PageDetailScreen extends MainScreen {
             return sl >= 0 ? sl : 0;
         }
         if (f instanceof RichTextParser.BlockquoteField) {
-            int sl = ((RichTextParser.BlockquoteField) f).srcLine;
+            int sl = ((RichTextParser.BlockquoteField) f).getFocusedSourceLine();
             return sl >= 0 ? sl : 0;
         }
         if (f instanceof RichTextParser.CodeBlockField) {
-            int sl = ((RichTextParser.CodeBlockField) f).srcLine;
+            int sl = ((RichTextParser.CodeBlockField) f).getFocusedSourceLine();
             return sl >= 0 ? sl : 0;
         }
         if (f instanceof RichTextParser.RichParagraphField) {
@@ -678,6 +765,75 @@ public class PageDetailScreen extends MainScreen {
             return sl >= 0 ? sl : 0;
         }
         return 0;
+    }
+
+    private int getCharOffsetOfFocusedField(Field f) {
+        if (f == null) {
+            return 0;
+        }
+        if (f instanceof RichTextParser.ThemedLabelField) {
+            return ((RichTextParser.ThemedLabelField) f).cursorCol;
+        }
+        if (f instanceof RichTextParser.RichParagraphField) {
+            RichTextParser.RichParagraphField rpf = (RichTextParser.RichParagraphField) f;
+            int cleanOffset = rpf.getTotalCharOffset();
+            int srcLine = rpf.srcLine;
+            if (srcLine >= 0 && page.getNotes() != null) {
+                Vector lines = StringUtils.splitLines(page.getNotes());
+                if (srcLine < lines.size()) {
+                    return RichTextParser.mapCleanOffsetToRaw((String) lines.elementAt(srcLine), cleanOffset);
+                }
+            }
+            return cleanOffset;
+        }
+        if (f instanceof RichTextParser.BlockquoteField) {
+            return ((RichTextParser.BlockquoteField) f).getCursorCharOffset();
+        }
+        if (f instanceof RichTextParser.CodeBlockField) {
+            return ((RichTextParser.CodeBlockField) f).getCursorCharOffset();
+        }
+        if (f instanceof RichTextParser.TableField) {
+            return ((RichTextParser.TableField) f).getFocusedColCharOffset();
+        }
+        if (f instanceof RichTextParser.ThemedCheckboxField) {
+            int srcLine = ((RichTextParser.ThemedCheckboxField) f).srcLine;
+            if (srcLine >= 0 && page.getNotes() != null) {
+                Vector lines = StringUtils.splitLines(page.getNotes());
+                if (srcLine < lines.size()) {
+                    String line = (String) lines.elementAt(srcLine);
+                    int close = line.indexOf(']');
+                    return close >= 0 ? close + 2 : 0;
+                }
+            }
+            return 0;
+        }
+        return 0;
+    }
+
+    private void setCharOffsetOfFocusedField(Field f, int charOffset) {
+        if (f == null) {
+            return;
+        }
+        if (f instanceof RichTextParser.ThemedLabelField) {
+            ((RichTextParser.ThemedLabelField) f).setCursorCol(charOffset);
+        } else if (f instanceof RichTextParser.RichParagraphField) {
+            RichTextParser.RichParagraphField rpf = (RichTextParser.RichParagraphField) f;
+            int cleanOffset = charOffset;
+            int srcLine = rpf.srcLine;
+            if (srcLine >= 0 && page.getNotes() != null) {
+                Vector lines = StringUtils.splitLines(page.getNotes());
+                if (srcLine < lines.size()) {
+                    cleanOffset = RichTextParser.mapRawOffsetToClean((String) lines.elementAt(srcLine), charOffset);
+                }
+            }
+            rpf.setTotalCharOffset(cleanOffset);
+        } else if (f instanceof RichTextParser.BlockquoteField) {
+            ((RichTextParser.BlockquoteField) f).setCursorCharOffset(charOffset);
+        } else if (f instanceof RichTextParser.CodeBlockField) {
+            ((RichTextParser.CodeBlockField) f).setCursorCharOffset(charOffset);
+        } else if (f instanceof RichTextParser.TableField) {
+            ((RichTextParser.TableField) f).setFocusedColByCharOffset(charOffset);
+        }
     }
 
     private void promptAddPageSpecificField() {
@@ -1154,6 +1310,21 @@ public class PageDetailScreen extends MainScreen {
             menu.add(new MenuItem("Export Page", 110, 20) {
                 public void run() {
                     performExport();
+                }
+            });
+            menu.add(new MenuItem("Move / Copy Page...", 115, 22) {
+                public void run() {
+                    MoveCopyPagePopup.show(notebook, section, page, new MoveCopyPagePopup.Listener() {
+                        public void onPageMovedOrCopied(boolean moved, Notebook destNotebook, Section destSection) {
+                            if (moved) {
+                                notebook = destNotebook;
+                                section = destSection;
+                                switchMode(false);
+                            }
+                            Dialog.alert((moved ? "Moved" : "Copied") + " '" + page.getTitle() + "' to "
+                                    + destNotebook.getName() + " > " + destSection.getName() + ".");
+                        }
+                    });
                 }
             });
             menu.add(new MenuItem("Options...", 120, 25) {

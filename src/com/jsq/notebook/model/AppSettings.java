@@ -19,6 +19,9 @@ public class AppSettings {
     private boolean defaultEditMode = false;
     private boolean showMetadata = true;
     private boolean confirmDelete = true;
+    private boolean notebookSortByDate = false;
+    private boolean sectionSortByDate = false;
+    private boolean pageSortByDate = true;
 
     private AppSettings() {
         load();
@@ -63,6 +66,30 @@ public class AppSettings {
         this.confirmDelete = confirmDelete;
     }
 
+    public boolean isNotebookSortByDate() {
+        return notebookSortByDate;
+    }
+
+    public void setNotebookSortByDate(boolean notebookSortByDate) {
+        this.notebookSortByDate = notebookSortByDate;
+    }
+
+    public boolean isSectionSortByDate() {
+        return sectionSortByDate;
+    }
+
+    public void setSectionSortByDate(boolean sectionSortByDate) {
+        this.sectionSortByDate = sectionSortByDate;
+    }
+
+    public boolean isPageSortByDate() {
+        return pageSortByDate;
+    }
+
+    public void setPageSortByDate(boolean pageSortByDate) {
+        this.pageSortByDate = pageSortByDate;
+    }
+
     public synchronized void load() {
         RecordStore rs = null;
         try {
@@ -75,6 +102,11 @@ public class AppSettings {
                 defaultEditMode = dis.readBoolean();
                 showMetadata = dis.readBoolean();
                 confirmDelete = dis.readBoolean();
+                if (dis.available() > 0) {
+                    notebookSortByDate = dis.readBoolean();
+                    sectionSortByDate = dis.readBoolean();
+                    pageSortByDate = dis.readBoolean();
+                }
             }
         } catch (Exception e) {
             // Default settings applied on error
@@ -93,11 +125,14 @@ public class AppSettings {
         try {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             DataOutputStream dos = new DataOutputStream(baos);
-            dos.writeInt(1); // settings version
+            dos.writeInt(2); // settings version
             dos.writeBoolean(darkMode);
             dos.writeBoolean(defaultEditMode);
             dos.writeBoolean(showMetadata);
             dos.writeBoolean(confirmDelete);
+            dos.writeBoolean(notebookSortByDate);
+            dos.writeBoolean(sectionSortByDate);
+            dos.writeBoolean(pageSortByDate);
             dos.flush();
             byte[] data = baos.toByteArray();
 

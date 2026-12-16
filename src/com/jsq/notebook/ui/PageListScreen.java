@@ -7,6 +7,7 @@ import com.jsq.notebook.model.Page;
 import com.jsq.notebook.model.Section;
 import com.jsq.notebook.storage.NotebookStoreManager;
 import com.jsq.notebook.util.DateUtils;
+import com.jsq.notebook.util.StringUtils;
 import net.rim.device.api.ui.Font;
 import net.rim.device.api.ui.Graphics;
 import net.rim.device.api.ui.MenuItem;
@@ -69,16 +70,46 @@ public class PageListScreen extends MainScreen implements ListFieldCallback {
     }
 
     private void refreshList() {
+        Page selected = getSelectedPage();
         int currentIndex = listField.getSelectedIndex();
-        pages = section.getPages();
-        int count = pages != null ? pages.size() : 0;
+        Vector raw = section.getPages();
+        if (raw != null) {
+            pages = new Vector(raw.size());
+            for (int i = 0; i < raw.size(); i++) {
+                pages.addElement(raw.elementAt(i));
+            }
+            final boolean sortByDate = AppSettings.getInstance().isPageSortByDate();
+            StringUtils.sortVector(pages, new StringUtils.ItemComparator() {
+                public int compare(Object a, Object b) {
+                    Page pA = (Page) a;
+                    Page pB = (Page) b;
+                    if (sortByDate) {
+                        long tA = pA.getModifiedTime();
+                        long tB = pB.getModifiedTime();
+                        if (tA != tB) {
+                            return tB > tA ? 1 : -1;
+                        }
+                    }
+                    return StringUtils.compareIgnoreCase(pA.getTitle(), pB.getTitle());
+                }
+            });
+        } else {
+            pages = new Vector();
+        }
+        int count = pages.size();
         listField.setSize(count);
         if (count > 0) {
-            if (currentIndex >= 0) {
-                listField.setSelectedIndex(currentIndex < count ? currentIndex : count - 1);
-            } else {
-                listField.setSelectedIndex(0);
+            int newIndex = -1;
+            if (selected != null) {
+                newIndex = pages.indexOf(selected);
             }
+            if (newIndex < 0 && currentIndex >= 0) {
+                newIndex = currentIndex < count ? currentIndex : count - 1;
+            }
+            if (newIndex < 0) {
+                newIndex = 0;
+            }
+            listField.setSelectedIndex(newIndex);
         }
     }
 
@@ -296,6 +327,21 @@ public class PageListScreen extends MainScreen implements ListFieldCallback {
         refreshList();
     }
 
+    private void promptMoveCopyPage() {
+        final Page page = getSelectedPage();
+        if (page == null) {
+            Dialog.alert("Please select a page first.");
+            return;
+        }
+        MoveCopyPagePopup.show(notebook, section, page, new MoveCopyPagePopup.Listener() {
+            public void onPageMovedOrCopied(boolean moved, Notebook destNotebook, Section destSection) {
+                refreshList();
+                Dialog.alert((moved ? "Moved" : "Copied") + " '" + page.getTitle() + "' to "
+                        + destNotebook.getName() + " > " + destSection.getName() + ".");
+            }
+        });
+    }
+
     // ==========================================
     // Physical Menu Integration
     // ==========================================
@@ -318,6 +364,11 @@ public class PageListScreen extends MainScreen implements ListFieldCallback {
                     exportSelectedPage();
                 }
             });
+            menu.add(new MenuItem("Move / Copy Page...", 125, 25) {
+                public void run() {
+                    promptMoveCopyPage();
+                }
+            });
             menu.add(new MenuItem("Delete Page", 120, 20) {
                 public void run() {
                     promptDeletePage();
@@ -328,6 +379,15 @@ public class PageListScreen extends MainScreen implements ListFieldCallback {
         menu.add(new MenuItem("New Page", 105, 12) {
             public void run() {
                 promptNewPage();
+            }
+        });
+
+        final boolean sortByDate = AppSettings.getInstance().isPageSortByDate();
+        menu.add(new MenuItem(sortByDate ? "Sort by Name" : "Sort by Date", 180, 35) {
+            public void run() {
+                AppSettings.getInstance().setPageSortByDate(!sortByDate);
+                AppSettings.getInstance().save();
+                refreshList();
             }
         });
 

@@ -1,9 +1,11 @@
 package com.jsq.notebook.ui;
 
+import com.jsq.notebook.model.AppSettings;
 import com.jsq.notebook.model.Notebook;
 import com.jsq.notebook.model.Section;
 import com.jsq.notebook.storage.NotebookStoreManager;
 import com.jsq.notebook.util.DateUtils;
+import com.jsq.notebook.util.StringUtils;
 import net.rim.device.api.ui.Font;
 import net.rim.device.api.ui.Graphics;
 import net.rim.device.api.ui.MenuItem;
@@ -64,16 +66,46 @@ public class SectionListScreen extends MainScreen implements ListFieldCallback {
     }
 
     private void refreshList() {
+        Section selected = getSelectedSection();
         int currentIndex = listField.getSelectedIndex();
-        sections = notebook.getSections();
-        int count = sections != null ? sections.size() : 0;
+        Vector raw = notebook.getSections();
+        if (raw != null) {
+            sections = new Vector(raw.size());
+            for (int i = 0; i < raw.size(); i++) {
+                sections.addElement(raw.elementAt(i));
+            }
+            final boolean sortByDate = AppSettings.getInstance().isSectionSortByDate();
+            StringUtils.sortVector(sections, new StringUtils.ItemComparator() {
+                public int compare(Object a, Object b) {
+                    Section secA = (Section) a;
+                    Section secB = (Section) b;
+                    if (sortByDate) {
+                        long tA = secA.getModifiedTime();
+                        long tB = secB.getModifiedTime();
+                        if (tA != tB) {
+                            return tB > tA ? 1 : -1;
+                        }
+                    }
+                    return StringUtils.compareIgnoreCase(secA.getName(), secB.getName());
+                }
+            });
+        } else {
+            sections = new Vector();
+        }
+        int count = sections.size();
         listField.setSize(count);
         if (count > 0) {
-            if (currentIndex >= 0) {
-                listField.setSelectedIndex(currentIndex < count ? currentIndex : count - 1);
-            } else {
-                listField.setSelectedIndex(0);
+            int newIndex = -1;
+            if (selected != null) {
+                newIndex = sections.indexOf(selected);
             }
+            if (newIndex < 0 && currentIndex >= 0) {
+                newIndex = currentIndex < count ? currentIndex : count - 1;
+            }
+            if (newIndex < 0) {
+                newIndex = 0;
+            }
+            listField.setSelectedIndex(newIndex);
         }
     }
 
@@ -318,6 +350,15 @@ public class SectionListScreen extends MainScreen implements ListFieldCallback {
         menu.add(new MenuItem("New Section", 105, 12) {
             public void run() {
                 promptNewSection();
+            }
+        });
+
+        final boolean sortByDate = AppSettings.getInstance().isSectionSortByDate();
+        menu.add(new MenuItem(sortByDate ? "Sort by Name" : "Sort by Date", 200, 50) {
+            public void run() {
+                AppSettings.getInstance().setSectionSortByDate(!sortByDate);
+                AppSettings.getInstance().save();
+                refreshList();
             }
         });
 
