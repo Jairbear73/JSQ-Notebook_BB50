@@ -1,23 +1,23 @@
 Manifest-Version: 1.0
 MIDlet-Version: 0.0
-MIDlet-Jar-Size: 410061
+MIDlet-Jar-Size: 410111
 RIM-COD-URL-2: jsq$2enotebook$2ebb50-2.cod
 MicroEdition-Configuration: CLDC-1.1
 MIDlet-Jar-URL: JSQ-Notebook.jar
 RIM-COD-Module-Dependencies: net_rim_cldc
-RIM-COD-SHA1-2: b4 34 63 3a 3f b2 a3 75 59 79 11 46 08 71 e7 4d a0 13 94 e7
+RIM-COD-SHA1-2: 51 0f 4f 48 0e f8 2c 6b 8e 9a c5 ed b4 29 ee c4 85 39 f9 d4
 RIM-COD-URL-1: jsq$2enotebook$2ebb50-1.cod
-RIM-COD-SHA1-1: f9 6b c2 7a 19 3e 8b 0b 50 cc 44 22 a5 41 6e c3 ff f0 c3 27
-RIM-COD-Size-2: 25280
+RIM-COD-SHA1-1: 7d ca b5 70 a6 f8 16 93 8a 1b 21 40 92 c7 32 93 47 8a bd 3a
+RIM-COD-Size-2: 26656
 RIM-MIDlet-Flags-1: 0
-RIM-COD-Size-1: 77700
+RIM-COD-Size-1: 76844
 RIM-COD-Module-Name: jsq$2enotebook$2ebb50
 MIDlet-Name: JSQ-Notebook
 RIM-COD-Size: 76760
-RIM-COD-Creation-Time: 1797399334
+RIM-COD-Creation-Time: 1797567762
 MIDlet-1: JSQ Notebook,,
 RIM-COD-URL: jsq$2enotebook$2ebb50.cod
 MIDlet-Description: A rich text notebook application for BlackBerry OS 5.0
-RIM-COD-SHA1: 8e 17 f2 2c 45 c1 6e 11 61 28 47 64 d7 4b 2d 8c eb a8 69 51
+RIM-COD-SHA1: 4d bf e3 d4 b8 f0 41 2b 58 23 f6 1f bd d0 66 20 11 19 ee 79
 MicroEdition-Profile: MIDP-2.0
 MIDlet-Vendor: JSQ Systems

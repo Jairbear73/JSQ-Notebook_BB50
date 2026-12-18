@@ -440,9 +440,29 @@ public class RichTextParser {
     // ==========================================
     // Custom Themed Components
     // ==========================================
+    private static void drawCaret(Graphics g, int cx, int y, int charW, int fontH,
+            boolean onChar, String chStr, Font font) {
+        boolean dark = AppSettings.getInstance().isDarkMode();
+        g.setColor(dark ? 0x9999AA : 0x888888);
+        if (onChar) {
+            int w = Math.max(2, charW);
+            g.fillRect(cx, y, w, fontH);
+            if (chStr != null && font != null) {
+                g.setColor(dark ? 0x000000 : 0xFFFFFF);
+                g.setFont(font);
+                g.drawText(chStr, cx, y);
+            }
+        } else {
+            g.fillRect(cx, y, 2, fontH);
+        }
+    }
+
     public static class ThemedLabelField extends LabelField {
         private int lightColor;
         private int darkColor;
+        private Vector wrappedLines;
+        private int cachedHeight = 0;
+        private int focusedLine = 0;
         /**
          * Source line index in the notes string this field was rendered from (-1 if
          * unknown).
@@ -468,17 +488,56 @@ public class RichTextParser {
             this.darkColor = darkColor;
         }
 
+        public int getPreferredHeight() {
+            if (cachedHeight > 0 && (getStyle() & Field.FIELD_HCENTER) == 0) {
+                return cachedHeight;
+            }
+            return super.getPreferredHeight();
+        }
+
+        protected void layout(int width, int height) {
+            if ((getStyle() & Field.FIELD_HCENTER) != 0) {
+                super.layout(width, height);
+                return;
+            }
+            Font f = getFont();
+            if (f == null) f = baseFont;
+            int fontH = f.getHeight();
+            String text = getText();
+            int wrapW = width > 20 ? width : Graphics.getScreenWidth();
+            wrappedLines = wrapText(text, f, wrapW);
+            if (wrappedLines.size() == 0) {
+                wrappedLines.addElement("");
+            }
+            cachedHeight = wrappedLines.size() * fontH;
+            setExtent(width, cachedHeight);
+        }
+
+        private int getLineCount() {
+            return (wrappedLines != null && wrappedLines.size() > 0) ? wrappedLines.size() : 1;
+        }
+
+        private String getVisualLine(int l) {
+            if (wrappedLines != null && l >= 0 && l < wrappedLines.size()) {
+                return (String) wrappedLines.elementAt(l);
+            }
+            return getText();
+        }
+
+        private int getLineLen(int l) {
+            String s = getVisualLine(l);
+            return s != null ? s.length() : 0;
+        }
+
         protected void onFocus(int direction) {
             super.onFocus(direction);
-            String text = getText();
-            if (text != null && text.length() > 0) {
-                if (direction < 0) {
-                    cursorCol = text.length();
-                } else if (direction > 0) {
-                    cursorCol = 0;
-                }
-            } else {
+            int numLines = getLineCount();
+            if (direction > 0) {
+                focusedLine = 0;
                 cursorCol = 0;
+            } else if (direction < 0) {
+                focusedLine = numLines - 1;
+                cursorCol = getLineLen(focusedLine);
             }
             if (getScreen() != null) {
                 invalidate();
@@ -492,21 +551,67 @@ public class RichTextParser {
             }
         }
 
-        public void setCursorCol(int col) {
-            String text = getText();
-            int maxCol = text != null ? text.length() : 0;
-            cursorCol = Math.max(0, Math.min(col, maxCol));
-            if (getScreen() != null) {
-                invalidate();
+        public int getTotalCharOffset() {
+            int offset = 0;
+            for (int l = 0; l < focusedLine; l++) {
+                offset += getLineLen(l) + 1;
+            }
+            offset += cursorCol;
+            return offset;
+        }
+
+        public void setTotalCharOffset(int col) {
+            int numLines = getLineCount();
+            int remaining = Math.max(0, col);
+            for (int l = 0; l < numLines; l++) {
+                int len = getLineLen(l);
+                if (remaining <= len || l == numLines - 1) {
+                    focusedLine = l;
+                    cursorCol = Math.max(0, Math.min(remaining, len));
+                    if (getScreen() != null) {
+                        ensureCursorVisible();
+                        invalidate();
+                    }
+                    return;
+                }
+                remaining -= (len + 1);
             }
         }
 
         protected boolean navigationMovement(int dx, int dy, int status, int time) {
-            String text = getText();
-            int maxCol = text != null ? text.length() : 0;
+            if ((getStyle() & Field.FIELD_HCENTER) != 0) {
+                return super.navigationMovement(dx, dy, status, time);
+            }
+            int numLines = getLineCount();
+            if (dy > 0) {
+                if (focusedLine < numLines - 1) {
+                    focusedLine++;
+                    int maxCol = getLineLen(focusedLine);
+                    if (cursorCol > maxCol) cursorCol = maxCol;
+                    invalidate();
+                    ensureCursorVisible();
+                    return true;
+                }
+            } else if (dy < 0) {
+                if (focusedLine > 0) {
+                    focusedLine--;
+                    int maxCol = getLineLen(focusedLine);
+                    if (cursorCol > maxCol) cursorCol = maxCol;
+                    invalidate();
+                    ensureCursorVisible();
+                    return true;
+                }
+            }
             if (dx > 0) {
+                int maxCol = getLineLen(focusedLine);
                 if (cursorCol < maxCol) {
                     cursorCol = Math.min(cursorCol + dx, maxCol);
+                    invalidate();
+                    ensureCursorVisible();
+                    return true;
+                } else if (focusedLine < numLines - 1) {
+                    focusedLine++;
+                    cursorCol = 0;
                     invalidate();
                     ensureCursorVisible();
                     return true;
@@ -517,6 +622,12 @@ public class RichTextParser {
                     invalidate();
                     ensureCursorVisible();
                     return true;
+                } else if (focusedLine > 0) {
+                    focusedLine--;
+                    cursorCol = getLineLen(focusedLine);
+                    invalidate();
+                    ensureCursorVisible();
+                    return true;
                 }
             }
             return super.navigationMovement(dx, dy, status, time);
@@ -524,14 +635,14 @@ public class RichTextParser {
 
         private void ensureCursorVisible() {
             Font f = getFont();
-            int fontH = f != null ? f.getHeight() : 14;
-            int y = (getHeight() - fontH) / 2;
-            if (y < 0) y = 0;
-            String text = getText();
-            int cx = 1;
-            if (text != null && cursorCol > 0 && f != null) {
-                int col = Math.min(cursorCol, text.length());
-                cx = 1 + f.getAdvance(text.substring(0, col));
+            if (f == null) f = baseFont;
+            int fontH = f.getHeight();
+            int y = focusedLine * fontH;
+            String line = getVisualLine(focusedLine);
+            int cx = 0;
+            if (line != null && cursorCol > 0) {
+                int col = Math.min(cursorCol, line.length());
+                cx = f.getAdvance(line.substring(0, col));
             }
             net.rim.device.api.ui.Screen scr = getScreen();
             if (scr != null) {
@@ -539,29 +650,78 @@ public class RichTextParser {
             }
         }
 
+        public void getFocusRect(XYRect rect) {
+            if ((getStyle() & Field.FIELD_HCENTER) != 0) {
+                super.getFocusRect(rect);
+                return;
+            }
+            Font f = getFont();
+            int fontH = f != null ? f.getHeight() : baseFont.getHeight();
+            rect.set(0, focusedLine * fontH, getWidth(), fontH);
+        }
+
         protected void paint(Graphics g) {
             boolean dark = AppSettings.getInstance().isDarkMode();
             g.setColor(dark ? darkColor : lightColor);
-            super.paint(g);
+            if ((getStyle() & Field.FIELD_HCENTER) != 0 || wrappedLines == null) {
+                super.paint(g);
+                return;
+            }
+            Font f = getFont();
+            if (f == null) f = baseFont;
+            g.setFont(f);
+            int fontH = f.getHeight();
+            int y = 0;
+            XYRect clip = g.getClippingRect();
+            int clipY = clip != null ? clip.y : 0;
+            int clipBottom = clip != null ? (clip.y + clip.height) : 32000;
+            int count = wrappedLines.size();
+            for (int i = 0; i < count; i++) {
+                if (y + fontH < clipY) {
+                    y += fontH;
+                    continue;
+                }
+                if (y > clipBottom) {
+                    break;
+                }
+                String l = (String) wrappedLines.elementAt(i);
+                g.drawText(l, 0, y);
+                y += fontH;
+            }
         }
 
         protected void drawFocus(Graphics g, boolean on) {
             if (on) {
-                boolean dark = AppSettings.getInstance().isDarkMode();
-                g.setColor(dark ? 0x93C5FD : 0x2563EB);
                 Font f = getFont();
-                int fontH = f != null ? f.getHeight() : 14;
-                int y = (getHeight() - fontH) / 2;
-                if (y < 0) {
-                    y = 0;
+                if (f == null) f = baseFont;
+                int fontH = f.getHeight();
+                int y;
+                String text;
+                if ((getStyle() & Field.FIELD_HCENTER) != 0) {
+                    y = (getHeight() - fontH) / 2;
+                    if (y < 0) y = 0;
+                    text = getText();
+                } else {
+                    y = focusedLine * fontH;
+                    text = getVisualLine(focusedLine);
                 }
-                String text = getText();
-                int cx = 1;
-                if (text != null && cursorCol > 0 && f != null) {
-                    int col = Math.min(cursorCol, text.length());
-                    cx = 1 + f.getAdvance(text.substring(0, col));
+                int cx = 0;
+                int charW = 0;
+                boolean onChar = false;
+                String chStr = null;
+                if (text != null) {
+                    int len = text.length();
+                    int col = Math.max(0, Math.min(cursorCol, len));
+                    if (col > 0) {
+                        cx = f.getAdvance(text.substring(0, col));
+                    }
+                    if (col < len) {
+                        onChar = true;
+                        chStr = text.substring(col, col + 1);
+                        charW = f.getAdvance(chStr);
+                    }
                 }
-                g.fillRect(cx, y, 2, fontH);
+                drawCaret(g, cx, y, charW, fontH, onChar, chStr, f);
             }
         }
     }
@@ -1619,20 +1779,29 @@ public class RichTextParser {
 
         protected void drawFocus(Graphics g, boolean on) {
             if (on) {
-                boolean dark = AppSettings.getInstance().isDarkMode();
-                g.setColor(dark ? 0x93C5FD : 0x2563EB);
                 int headerH = (alertTitle != null) ? (boldFont.getHeight() + 4) : 0;
                 int lineH = italicFont.getHeight() + 4;
                 int y = 6 + headerH + focusedLine * lineH;
-                int cx = 11;
+                int cx = 16;
+                int charW = 0;
+                boolean onChar = false;
+                String chStr = null;
                 if (wrappedLines != null && focusedLine >= 0 && focusedLine < wrappedLines.size()) {
                     String l = (String) wrappedLines.elementAt(focusedLine);
-                    if (cursorCol > 0 && l != null) {
-                        int col = Math.min(cursorCol, l.length());
-                        cx = 11 + italicFont.getAdvance(l.substring(0, col));
+                    if (l != null) {
+                        int len = l.length();
+                        int col = Math.max(0, Math.min(cursorCol, len));
+                        if (col > 0) {
+                            cx = 16 + italicFont.getAdvance(l.substring(0, col));
+                        }
+                        if (col < len) {
+                            onChar = true;
+                            chStr = l.substring(col, col + 1);
+                            charW = italicFont.getAdvance(chStr);
+                        }
                     }
                 }
-                g.fillRect(cx, y, 2, italicFont.getHeight());
+                drawCaret(g, cx, y, charW, italicFont.getHeight(), onChar, chStr, italicFont);
             }
         }
 
@@ -1916,19 +2085,28 @@ public class RichTextParser {
 
         protected void drawFocus(Graphics g, boolean on) {
             if (on) {
-                boolean dark = AppSettings.getInstance().isDarkMode();
-                g.setColor(dark ? 0x93C5FD : 0x2563EB);
                 int lineH = monoFont.getHeight() + 3;
                 int y = 6 + focusedLine * lineH;
-                int cx = 8;
+                int cx = 12;
+                int charW = 0;
+                boolean onChar = false;
+                String chStr = null;
                 if (wrappedLines != null && focusedLine >= 0 && focusedLine < wrappedLines.size()) {
                     String l = (String) wrappedLines.elementAt(focusedLine);
-                    if (cursorCol > 0 && l != null) {
-                        int col = Math.min(cursorCol, l.length());
-                        cx = 8 + monoFont.getAdvance(l.substring(0, col));
+                    if (l != null) {
+                        int len = l.length();
+                        int col = Math.max(0, Math.min(cursorCol, len));
+                        if (col > 0) {
+                            cx = 12 + monoFont.getAdvance(l.substring(0, col));
+                        }
+                        if (col < len) {
+                            onChar = true;
+                            chStr = l.substring(col, col + 1);
+                            charW = monoFont.getAdvance(chStr);
+                        }
                     }
                 }
-                g.fillRect(cx, y, 2, monoFont.getHeight());
+                drawCaret(g, cx, y, charW, monoFont.getHeight(), onChar, chStr, monoFont);
             }
         }
 
@@ -2550,10 +2728,10 @@ public class RichTextParser {
         }
 
         public int getCursorX(int lineIdx, int col) {
-            if (lineLayouts == null || lineIdx < 0 || lineIdx >= lineLayouts.size()) return 1;
+            if (lineLayouts == null || lineIdx < 0 || lineIdx >= lineLayouts.size()) return 0;
             Vector lineWords = (Vector) lineLayouts.elementAt(lineIdx);
             int remaining = col;
-            int x = 1;
+            int x = 0;
             for (int w = 0; w < lineWords.size(); w++) {
                 Word word = (Word) lineWords.elementAt(w);
                 for (int f = 0; f < word.fragments.size(); f++) {
@@ -2571,6 +2749,35 @@ public class RichTextParser {
                 }
             }
             return x;
+        }
+
+        private void drawRichCaret(Graphics g, int lineIdx, int col, int y, int fontH) {
+            if (lineLayouts == null || lineIdx < 0 || lineIdx >= lineLayouts.size()) {
+                drawCaret(g, 0, y, 0, fontH, false, null, null);
+                return;
+            }
+            Vector lineWords = (Vector) lineLayouts.elementAt(lineIdx);
+            int remaining = col;
+            int x = 0;
+            for (int w = 0; w < lineWords.size(); w++) {
+                Word word = (Word) lineWords.elementAt(w);
+                for (int f = 0; f < word.fragments.size(); f++) {
+                    Fragment frag = (Fragment) word.fragments.elementAt(f);
+                    int fragLen = frag.text.length();
+                    if (remaining < fragLen) {
+                        if (remaining > 0) {
+                            x += frag.font.getAdvance(frag.text.substring(0, remaining));
+                        }
+                        String chStr = frag.text.substring(remaining, remaining + 1);
+                        int charW = frag.font.getAdvance(chStr);
+                        drawCaret(g, x, y, charW, fontH, true, chStr, frag.font);
+                        return;
+                    }
+                    x += frag.width;
+                    remaining -= fragLen;
+                }
+            }
+            drawCaret(g, x, y, 0, fontH, false, null, null);
         }
 
         public int getTotalCharOffset() {
@@ -2715,13 +2922,10 @@ public class RichTextParser {
 
         protected void drawFocus(Graphics g, boolean on) {
             if (on) {
-                boolean dark = AppSettings.getInstance().isDarkMode();
-                g.setColor(dark ? 0x93C5FD : 0x2563EB);
                 int fontH = baseFontOverride != null ? baseFontOverride.getHeight() : baseFont.getHeight();
                 int lineH = fontH + 4;
                 int y = 2 + focusedLine * lineH;
-                int cx = getCursorX(focusedLine, cursorCol);
-                g.fillRect(cx, y, 2, fontH);
+                drawRichCaret(g, focusedLine, cursorCol, y, fontH);
             }
         }
 

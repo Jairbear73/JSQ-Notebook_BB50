@@ -772,7 +772,7 @@ public class PageDetailScreen extends MainScreen {
             return 0;
         }
         if (f instanceof RichTextParser.ThemedLabelField) {
-            return ((RichTextParser.ThemedLabelField) f).cursorCol;
+            return ((RichTextParser.ThemedLabelField) f).getTotalCharOffset();
         }
         if (f instanceof RichTextParser.RichParagraphField) {
             RichTextParser.RichParagraphField rpf = (RichTextParser.RichParagraphField) f;
@@ -815,7 +815,7 @@ public class PageDetailScreen extends MainScreen {
             return;
         }
         if (f instanceof RichTextParser.ThemedLabelField) {
-            ((RichTextParser.ThemedLabelField) f).setCursorCol(charOffset);
+            ((RichTextParser.ThemedLabelField) f).setTotalCharOffset(charOffset);
         } else if (f instanceof RichTextParser.RichParagraphField) {
             RichTextParser.RichParagraphField rpf = (RichTextParser.RichParagraphField) f;
             int cleanOffset = charOffset;

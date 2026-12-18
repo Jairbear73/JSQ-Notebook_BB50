@@ -138,81 +138,38 @@ public class FilePickerPopup extends MainScreen implements ListFieldCallback {
         add(pathLabel);
         add(new SeparatorField());
 
-        // Top quick-action bar for Directory Selection Mode
-        if (mode == MODE_DIRECTORY_SELECT) {
-            HorizontalFieldManager topBar = new HorizontalFieldManager(Field.FIELD_HCENTER);
-
-            ButtonField selectHereBtn = new ButtonField("[ Select This Folder ]", ButtonField.CONSUME_CLICK);
-            selectHereBtn.setChangeListener(new FieldChangeListener() {
-                public void fieldChanged(Field field, int context) {
-                    confirmCurrentDirectorySelection();
-                }
-            });
-
-            ButtonField newFolderBtn = new ButtonField("[ New Folder ]", ButtonField.CONSUME_CLICK);
-            newFolderBtn.setChangeListener(new FieldChangeListener() {
-                public void fieldChanged(Field field, int context) {
-                    promptNewFolder();
-                }
-            });
-
-            ButtonField upBtn = new ButtonField("[ Up ]", ButtonField.CONSUME_CLICK);
-            upBtn.setChangeListener(new FieldChangeListener() {
-                public void fieldChanged(Field field, int context) {
-                    navigateUp();
-                }
-            });
-
-            topBar.add(selectHereBtn);
-            topBar.add(newFolderBtn);
-            topBar.add(upBtn);
-            add(topBar);
-            add(new SeparatorField());
-        }
-
         // Main item list
-        listField = new ListField();
+        listField = new ListField() {
+            protected boolean navigationClick(int status, int time) {
+                handleListSelection();
+                return true;
+            }
+
+            protected boolean navigationUnclick(int status, int time) {
+                return true;
+            }
+
+            protected boolean trackwheelClick(int status, int time) {
+                handleListSelection();
+                return true;
+            }
+
+            protected boolean trackwheelUnclick(int status, int time) {
+                return true;
+            }
+
+            protected boolean invokeAction(int action) {
+                if (action == Field.ACTION_INVOKE) {
+                    handleListSelection();
+                    return true;
+                }
+                return super.invokeAction(action);
+            }
+        };
         listField.setCallback(this);
         listField.setRowHeight(Font.getDefault().getHeight() + 10);
         add(listField);
-
-        add(new SeparatorField());
-
-        // Bottom action button bar
-        HorizontalFieldManager buttonBar = new HorizontalFieldManager(Field.FIELD_HCENTER);
-        String okLabel;
-        if (mode == MODE_DIRECTORY_SELECT) {
-            okLabel = "Select Folder";
-        } else if (mode == MODE_JNB_SELECT) {
-            okLabel = "Import";
-        } else if (mode == MODE_JNBB_SELECT) {
-            okLabel = "Restore";
-        } else if (mode == MODE_ATTACHMENT_SELECT) {
-            okLabel = "Attach";
-        } else {
-            okLabel = "OK";
-        }
-
-        ButtonField okBtn = new ButtonField(okLabel, ButtonField.CONSUME_CLICK);
-        okBtn.setChangeListener(new FieldChangeListener() {
-            public void fieldChanged(Field field, int context) {
-                handleExplicitOkButton();
-            }
-        });
-
-        ButtonField cancelBtn = new ButtonField("Cancel", ButtonField.CONSUME_CLICK);
-        cancelBtn.setChangeListener(new FieldChangeListener() {
-            public void fieldChanged(Field field, int context) {
-                if (listener != null) {
-                    listener.onCancelled();
-                }
-                close();
-            }
-        });
-
-        buttonBar.add(okBtn);
-        buttonBar.add(cancelBtn);
-        add(buttonBar);
+        listField.setFocus();
     }
 
     // ==========================================
@@ -467,70 +424,7 @@ public class FilePickerPopup extends MainScreen implements ListFieldCallback {
     }
 
     /**
-     * Resolves the OK button action.
-     * Fixes the previous bug: If the user highlights a subfolder in the list,
-     * clicking OK will select THAT subfolder as destination!
-     * If the current folder row or empty list is highlighted, it selects
-     * currentDirectoryUrl.
-     */
-    private void handleExplicitOkButton() {
-        if ("roots://".equals(currentDirectoryUrl)) {
-            int idx = listField.getSelectedIndex();
-            if (idx >= 0 && idx < items.size()) {
-                PickerEntry entry = (PickerEntry) items.elementAt(idx);
-                if (entry.type == PickerEntry.TYPE_ROOT_DRIVE) {
-                    loadDirectory(entry.fullUrl);
-                    return;
-                }
-            }
-            Dialog.alert("Please select a drive first.");
-            return;
-        }
-
-        if (mode == MODE_DIRECTORY_SELECT) {
-            int idx = listField.getSelectedIndex();
-            if (idx >= 0 && idx < items.size()) {
-                PickerEntry entry = (PickerEntry) items.elementAt(idx);
-                if (entry.type == PickerEntry.TYPE_DIR) {
-                    // User highlighted a specific subfolder and clicked Select Folder
-                    handledSelection = true;
-                    close();
-                    if (listener != null) {
-                        listener.onFileSelected(entry.fullUrl);
-                    }
-                    return;
-                }
-            }
-            // Otherwise select the current directory
-            confirmCurrentDirectorySelection();
-            return;
-        }
-
-        // File selection modes
-        int idx = listField.getSelectedIndex();
-        if (idx < 0 || idx >= items.size()) {
-            Dialog.alert("Please highlight a file to select.");
-            return;
-        }
-
-        PickerEntry entry = (PickerEntry) items.elementAt(idx);
-        if (entry.type == PickerEntry.TYPE_FILE) {
-            handledSelection = true;
-            close();
-            if (listener != null) {
-                listener.onFileSelected(entry.fullUrl);
-            }
-        } else if (entry.type == PickerEntry.TYPE_DIR) {
-            loadDirectory(entry.fullUrl);
-        } else if (entry.type == PickerEntry.TYPE_UP) {
-            navigateUp();
-        } else {
-            Dialog.alert("Please highlight a valid file.");
-        }
-    }
-
-    /**
-     * Triggered on trackwheel click, Enter key, or touch tap on the list.
+     * Triggered on trackwheel/trackball click, Enter key, or touch tap on the list.
      */
     private void handleListSelection() {
         int idx = listField.getSelectedIndex();
@@ -559,12 +453,50 @@ public class FilePickerPopup extends MainScreen implements ListFieldCallback {
         }
     }
 
+    private void cancelPicker() {
+        handledSelection = true;
+        close();
+        if (listener != null) {
+            listener.onCancelled();
+        }
+    }
+
     protected boolean navigationClick(int status, int time) {
         if (listField.isFocus()) {
             handleListSelection();
             return true;
         }
         return super.navigationClick(status, time);
+    }
+
+    protected boolean navigationUnclick(int status, int time) {
+        if (listField.isFocus()) {
+            return true;
+        }
+        return super.navigationUnclick(status, time);
+    }
+
+    protected boolean trackwheelClick(int status, int time) {
+        if (listField.isFocus()) {
+            handleListSelection();
+            return true;
+        }
+        return super.trackwheelClick(status, time);
+    }
+
+    protected boolean trackwheelUnclick(int status, int time) {
+        if (listField.isFocus()) {
+            return true;
+        }
+        return super.trackwheelUnclick(status, time);
+    }
+
+    protected boolean invokeAction(int action) {
+        if (action == Field.ACTION_INVOKE && listField.isFocus()) {
+            handleListSelection();
+            return true;
+        }
+        return super.invokeAction(action);
     }
 
     protected boolean keyChar(char c, int status, int time) {
@@ -574,10 +506,11 @@ public class FilePickerPopup extends MainScreen implements ListFieldCallback {
                 return true;
             }
         } else if (c == Keypad.KEY_ESCAPE) {
-            if (listener != null) {
-                listener.onCancelled();
+            if ("roots://".equals(currentDirectoryUrl)) {
+                cancelPicker();
+            } else {
+                navigateUp();
             }
-            close();
             return true;
         }
         return super.keyChar(c, status, time);
@@ -725,12 +658,15 @@ public class FilePickerPopup extends MainScreen implements ListFieldCallback {
     // Menu Integration
     // ==========================================
     protected void makeMenu(Menu menu, int instance) {
+        if (instance == Menu.INSTANCE_CONTEXT) {
+            return;
+        }
         if (mode == MODE_DIRECTORY_SELECT) {
             int idx = listField.getSelectedIndex();
             if (idx >= 0 && idx < items.size()) {
                 final PickerEntry entry = (PickerEntry) items.elementAt(idx);
                 if (entry.type == PickerEntry.TYPE_DIR) {
-                    menu.add(new MenuItem("Select '" + entry.rawName + "' as Destination", 90, 5) {
+                    menu.add(new MenuItem("Select '" + entry.rawName + "'", 90, 5) {
                         public void run() {
                             handledSelection = true;
                             close();
@@ -759,16 +695,25 @@ public class FilePickerPopup extends MainScreen implements ListFieldCallback {
                 }
             });
         } else {
-            menu.add(new MenuItem("Select Highlighted", 100, 10) {
+            String actionLabel;
+            if (mode == MODE_JNB_SELECT) {
+                actionLabel = "Import";
+            } else if (mode == MODE_JNBB_SELECT) {
+                actionLabel = "Restore";
+            } else if (mode == MODE_ATTACHMENT_SELECT || mode == MODE_IMAGE_SELECT) {
+                actionLabel = "Attach";
+            } else {
+                actionLabel = "Select";
+            }
+            int idx = listField.getSelectedIndex();
+            boolean isFile = false;
+            if (idx >= 0 && idx < items.size()) {
+                PickerEntry entry = (PickerEntry) items.elementAt(idx);
+                isFile = (entry.type == PickerEntry.TYPE_FILE);
+            }
+            menu.add(new MenuItem(isFile ? actionLabel : "Open", 100, 10) {
                 public void run() {
                     handleListSelection();
-                }
-            });
-
-            menu.add(new MenuItem("Use System File Picker", 105, 12) {
-                public void run() {
-                    close();
-                    open(mode, listener);
                 }
             });
 
@@ -800,10 +745,7 @@ public class FilePickerPopup extends MainScreen implements ListFieldCallback {
 
         menu.add(new MenuItem("Cancel", 200, 30) {
             public void run() {
-                if (listener != null) {
-                    listener.onCancelled();
-                }
-                close();
+                cancelPicker();
             }
         });
     }
